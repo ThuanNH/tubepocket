@@ -18,6 +18,7 @@ import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo;
 import org.schabi.newpipe.extractor.search.SearchInfo;
 import org.schabi.newpipe.extractor.services.youtube.ItagItem;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager;
 import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.AudioTrackType;
 import org.schabi.newpipe.extractor.stream.DeliveryMethod;
@@ -26,6 +27,9 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 import org.schabi.newpipe.extractor.stream.SubtitlesStream;
 import org.schabi.newpipe.extractor.stream.VideoStream;
 
+import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -47,10 +51,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import vn.local.tubepocket.auth.DeviceOAuthManager;
+import vn.local.tubepocket.auth.OAuthStore;
+import vn.local.tubepocket.auth.YouTubeCookieAuth;
 import vn.local.tubepocket.data.VideoItem;
 
 public final class YouTubeRepository {
@@ -75,6 +84,7 @@ public final class YouTubeRepository {
         public final long likes;
         public final long dislikes;
         public final boolean dislikesChecked;
+        public final boolean ageRestricted;
 
         public VideoStats(
                 @Nullable String uploadDateTime,
@@ -82,11 +92,22 @@ public final class YouTubeRepository {
                 long likes,
                 long dislikes,
                 boolean dislikesChecked) {
+            this(uploadDateTime, isExactDateTime, likes, dislikes, dislikesChecked, false);
+        }
+
+        public VideoStats(
+                @Nullable String uploadDateTime,
+                boolean isExactDateTime,
+                long likes,
+                long dislikes,
+                boolean dislikesChecked,
+                boolean ageRestricted) {
             this.uploadDateTime = uploadDateTime;
             this.isExactDateTime = isExactDateTime;
             this.likes = likes;
             this.dislikes = dislikes;
             this.dislikesChecked = dislikesChecked;
+            this.ageRestricted = ageRestricted;
         }
     }
 
@@ -151,12 +172,27 @@ public final class YouTubeRepository {
                 }
             };
     private static final Set<String> IN_FLIGHT_TITLES = new HashSet<>();
+    private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
+    private static final String PLAYER_ENDPOINT =
+            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+    private static final String YOUTUBE_ORIGIN = "https://www.youtube.com";
+    private static final String WEB_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    @Nullable
+    private static volatile OAuthStore authStore;
+
     private static volatile long rydCooldownUntilMs = 0L;
     private static final OkHttpClient RYD_CLIENT = OkHttpDownloader.getInstance().getClient()
             .newBuilder()
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
             .build();
+
+    public static void initAuth(@Nullable OAuthStore store) {
+        authStore = store;
+    }
 
     @Nullable
     public static String extractPlaylistUrl(@Nullable String rawText) {
@@ -189,9 +225,39 @@ public final class YouTubeRepository {
                 ExtractedVideo extracted = mapStreamInfo(info, url);
                 MAIN.post(() -> callback.onSuccess(extracted));
             } catch (Throwable error) {
+                OAuthStore store = authStore;
+                if (store != null && store.isSignedIn()) {
+                    try {
+                        ExtractedVideo authVideo =
+                                tryExtractViaAuthenticatedInnerTube(url, store, error);
+                        if (authVideo != null) {
+                            MAIN.post(() -> callback.onSuccess(authVideo));
+                            return;
+                        }
+                    } catch (Throwable authError) {
+                        Log.w("TubePocket", "Auth InnerTube fallback failed: "
+                                + authError.getMessage());
+                        if (isAgeOrLoginErrorMessage(authError.getMessage())
+                                || isAgeOrLoginErrorMessage(error.getMessage())) {
+                            markAgeRestricted(extractVideoId(null, url));
+                        }
+                        MAIN.post(() -> callback.onError(authError));
+                        return;
+                    }
+                }
+                if (isAgeOrLoginErrorMessage(error.getMessage())) {
+                    markAgeRestricted(extractVideoId(null, url));
+                }
                 MAIN.post(() -> callback.onError(error));
             }
         });
+    }
+
+    private static boolean isAgeOrLoginErrorMessage(@Nullable String msg) {
+        return containsIgnoreCase(msg, "LOGIN_REQUIRED")
+                || containsIgnoreCase(msg, "confirm your age")
+                || containsIgnoreCase(msg, "age confirmation")
+                || containsIgnoreCase(msg, "age-restricted");
     }
 
     public static void search(@NonNull String query, @NonNull Callback<List<VideoItem>> callback) {
@@ -340,8 +406,9 @@ public final class YouTubeRepository {
         List<ExtractedVideo.SubtitleOption> subtitles = extractSubtitles(info.getSubtitles());
         long likeCount = info.getLikeCount();
         long dislikeCount = info.getDislikeCount();
+        boolean ageRestricted = info.getAgeLimit() >= 18;
         if (videoId != null && !videoId.isEmpty()) {
-            mergeCachedMeta(videoId, uploadDateTimeText, uploadDateTimeText != null, likeCount);
+            mergeCachedMeta(videoId, uploadDateTimeText, uploadDateTimeText != null, likeCount, ageRestricted);
             if (dislikeCount >= 0) {
                 mergeCachedVotes(videoId, likeCount, dislikeCount, true);
             }
@@ -361,7 +428,8 @@ public final class YouTubeRepository {
                 hlsUrl != null && !hlsUrl.isEmpty() ? hlsUrl : null,
                 related,
                 subtitles,
-                audioTracks);
+                audioTracks,
+                ageRestricted);
     }
 
     @Nullable
@@ -372,11 +440,25 @@ public final class YouTubeRepository {
         }
     }
 
+    public static void markAgeRestricted(@Nullable String videoId) {
+        if (videoId == null || videoId.trim().isEmpty()) return;
+        mergeCachedMeta(videoId.trim(), null, false, -1L, true);
+    }
+
     public static void mergeCachedMeta(
             @NonNull String videoId,
             @Nullable String uploadDateTime,
             boolean isExactDateTime,
             long likes) {
+        mergeCachedMeta(videoId, uploadDateTime, isExactDateTime, likes, false);
+    }
+
+    public static void mergeCachedMeta(
+            @NonNull String videoId,
+            @Nullable String uploadDateTime,
+            boolean isExactDateTime,
+            long likes,
+            boolean ageRestricted) {
         if (videoId.isEmpty()) return;
         synchronized (STATS_CACHE) {
             VideoStats prev = STATS_CACHE.get(videoId);
@@ -392,8 +474,9 @@ public final class YouTubeRepository {
             long mergedLikes = likes >= 0 ? likes : prevLikes;
             long prevDislikes = prev != null ? prev.dislikes : -1L;
             boolean prevChecked = prev != null && prev.dislikesChecked;
+            boolean mergedAge = ageRestricted || (prev != null && prev.ageRestricted);
             STATS_CACHE.put(videoId, new VideoStats(
-                    mergedDate, mergedExact, mergedLikes, prevDislikes, prevChecked));
+                    mergedDate, mergedExact, mergedLikes, prevDislikes, prevChecked, mergedAge));
         }
     }
 
@@ -412,8 +495,9 @@ public final class YouTubeRepository {
             long prevDislikes = prev != null ? prev.dislikes : -1L;
             long mergedDislikes = dislikes >= 0 ? dislikes : prevDislikes;
             boolean mergedChecked = dislikesChecked || (prev != null && prev.dislikesChecked);
+            boolean prevAge = prev != null && prev.ageRestricted;
             STATS_CACHE.put(videoId, new VideoStats(
-                    prevDate, prevExact, mergedLikes, mergedDislikes, mergedChecked));
+                    prevDate, prevExact, mergedLikes, mergedDislikes, mergedChecked, prevAge));
         }
     }
 
@@ -623,7 +707,7 @@ public final class YouTubeRepository {
     }
 
     @Nullable
-    private static String extractVideoId(@Nullable String infoId, @NonNull String url) {
+    public static String extractVideoId(@Nullable String infoId, @NonNull String url) {
         if (infoId != null && !infoId.trim().isEmpty()) {
             return infoId.trim();
         }
@@ -663,10 +747,21 @@ public final class YouTubeRepository {
     }
 
     private static int videoCodecRank(@NonNull VideoStream vs, boolean hwAv1, boolean hwVp9) {
-        String codec = vs.getCodec() != null ? vs.getCodec().toLowerCase(Locale.ROOT) : "";
+        return videoCodecRankForString(
+                vs.getCodec(),
+                vs.getFormat() == MediaFormat.WEBM,
+                hwAv1,
+                hwVp9);
+    }
+
+    private static int videoCodecRankForString(
+            @Nullable String rawCodec,
+            boolean isWebm,
+            boolean hwAv1,
+            boolean hwVp9) {
+        String codec = rawCodec != null ? rawCodec.toLowerCase(Locale.ROOT) : "";
         boolean isAv1 = codec.startsWith("av01");
-        boolean isVp9 = codec.startsWith("vp9") || codec.startsWith("vp09")
-                || vs.getFormat() == MediaFormat.WEBM;
+        boolean isVp9 = codec.startsWith("vp9") || codec.startsWith("vp09") || isWebm;
         boolean isAvc = codec.startsWith("avc");
 
         if (hwAv1) {
@@ -797,16 +892,23 @@ public final class YouTubeRepository {
         if (streams.isEmpty()) return null;
         return streams.stream()
                 .max(Comparator
-                        .comparingInt((AudioStream s) -> {
-                            MediaFormat f = s.getFormat();
-                            String codec = s.getCodec() != null ? s.getCodec().toLowerCase(Locale.ROOT) : "";
-                            if (f == MediaFormat.M4A || codec.startsWith("mp4a")) return 3;
-                            if (f == MediaFormat.WEBMA_OPUS || codec.contains("opus")) return 2;
-                            return 1;
-                        })
+                        .comparingInt((AudioStream s) -> audioCodecRank(
+                                s.getCodec(),
+                                s.getFormat() == MediaFormat.M4A,
+                                s.getFormat() == MediaFormat.WEBMA_OPUS))
                         .thenComparingInt(s -> s.getAverageBitrate() <= 192 ? 1 : 0)
                         .thenComparingInt(AudioStream::getAverageBitrate))
                 .orElse(null);
+    }
+
+    private static int audioCodecRank(
+            @Nullable String rawCodec,
+            boolean isM4aHint,
+            boolean isOpusHint) {
+        String codec = rawCodec != null ? rawCodec.toLowerCase(Locale.ROOT) : "";
+        if (isM4aHint || codec.startsWith("mp4a")) return 3;
+        if (isOpusHint || codec.contains("opus")) return 2;
+        return 1;
     }
 
     @NonNull
@@ -832,6 +934,649 @@ public final class YouTubeRepository {
             }
         }
         return best != null ? best.getUrl() : null;
+    }
+
+    private static final class PlayerClientProfile {
+        @NonNull final String clientName;
+        @NonNull final String clientVersion;
+        @NonNull final String clientIdHeader;
+        @NonNull final String userAgent;
+        @Nullable final String osName;
+        @Nullable final String osVersion;
+        @Nullable final String deviceMake;
+        @Nullable final String deviceModel;
+        final int androidSdkVersion;
+
+        PlayerClientProfile(
+                @NonNull String clientName,
+                @NonNull String clientVersion,
+                @NonNull String clientIdHeader,
+                @NonNull String userAgent,
+                @Nullable String osName,
+                @Nullable String osVersion,
+                @Nullable String deviceMake,
+                @Nullable String deviceModel,
+                int androidSdkVersion) {
+            this.clientName = clientName;
+            this.clientVersion = clientVersion;
+            this.clientIdHeader = clientIdHeader;
+            this.userAgent = userAgent;
+            this.osName = osName;
+            this.osVersion = osVersion;
+            this.deviceMake = deviceMake;
+            this.deviceModel = deviceModel;
+            this.androidSdkVersion = androidSdkVersion;
+        }
+    }
+
+    private static final PlayerClientProfile CLIENT_TV = new PlayerClientProfile(
+            "TVHTML5",
+            "1.20250312.01.00",
+            "7",
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            null,
+            null,
+            null,
+            null,
+            0);
+    private static final PlayerClientProfile CLIENT_ANDROID_VR = new PlayerClientProfile(
+            "ANDROID_VR",
+            "1.60.19",
+            "28",
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 "
+                    + "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "Android",
+            "12L",
+            "Oculus",
+            "Quest 3",
+            32);
+    private static final PlayerClientProfile CLIENT_ANDROID = new PlayerClientProfile(
+            "ANDROID",
+            "20.10.38",
+            "3",
+            "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+            "Android",
+            "14",
+            null,
+            null,
+            34);
+    private static final PlayerClientProfile CLIENT_IOS = new PlayerClientProfile(
+            "IOS",
+            "20.10.4",
+            "5",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "iOS",
+            "18.3.2.22D82",
+            "Apple",
+            "iPhone16,2",
+            0);
+    private static final PlayerClientProfile CLIENT_MWEB = new PlayerClientProfile(
+            "MWEB",
+            "2.20250312.01.00",
+            "2",
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "Android",
+            "14",
+            null,
+            null,
+            0);
+    private static final PlayerClientProfile CLIENT_WEB = new PlayerClientProfile(
+            "WEB",
+            "2.20250312.01.00",
+            "1",
+            WEB_UA,
+            null,
+            null,
+            null,
+            null,
+            0);
+    private static final PlayerClientProfile CLIENT_WEB_EMBEDDED = new PlayerClientProfile(
+            "WEB_EMBEDDED_PLAYER",
+            "1.20250312.01.00",
+            "56",
+            WEB_UA,
+            null,
+            null,
+            null,
+            null,
+            0);
+
+    @Nullable
+    private static ExtractedVideo tryExtractViaAuthenticatedInnerTube(
+            @NonNull String url,
+            @NonNull OAuthStore store,
+            @NonNull Throwable originalError) throws Exception {
+        String videoId = extractVideoId(null, url);
+        if (videoId == null || videoId.isEmpty()) return null;
+
+        OAuthStore.AuthMode mode = store.getAuthMode();
+        if (mode == OAuthStore.AuthMode.NONE) return null;
+
+        String cookieHeader = null;
+        String sapisid = null;
+        String accessToken = null;
+        PlayerClientProfile[] profiles;
+        if (mode == OAuthStore.AuthMode.COOKIE) {
+            cookieHeader = store.getCookieHeader();
+            sapisid = store.getSapisid();
+            if (cookieHeader == null || cookieHeader.isEmpty()
+                    || sapisid == null || sapisid.isEmpty()) {
+                return null;
+            }
+            profiles = new PlayerClientProfile[]{
+                    CLIENT_MWEB, CLIENT_WEB, CLIENT_TV, CLIENT_WEB_EMBEDDED
+            };
+        } else {
+            accessToken = DeviceOAuthManager.getValidAccessToken(store);
+            profiles = new PlayerClientProfile[]{
+                    CLIENT_TV, CLIENT_ANDROID_VR, CLIENT_ANDROID, CLIENT_IOS
+            };
+        }
+
+        Integer signatureTimestamp = null;
+        if (mode == OAuthStore.AuthMode.COOKIE) {
+            try {
+                signatureTimestamp = YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId);
+            } catch (Throwable e) {
+                Log.w("TubePocket", "Could not fetch signatureTimestamp for " + videoId
+                        + ": " + e.getMessage());
+            }
+        }
+
+        OkHttpClient client = OkHttpDownloader.getInstance().getClient();
+        String lastStatus = "";
+        String lastReason = "";
+
+        for (PlayerClientProfile profile : profiles) {
+            String effectiveVersion = profile.clientVersion;
+            if ("WEB".equals(profile.clientName)
+                    || "WEB_EMBEDDED_PLAYER".equals(profile.clientName)) {
+                effectiveVersion = YouTubeAccountApi.getWebClientVersion();
+            } else if ("MWEB".equals(profile.clientName)) {
+                effectiveVersion = YouTubeAccountApi.getMwebClientVersion();
+            }
+
+            JSONObject clientObj = new JSONObject()
+                    .put("clientName", profile.clientName)
+                    .put("clientVersion", effectiveVersion)
+                    .put("hl", "en")
+                    .put("gl", "US");
+            if (profile.osName != null) clientObj.put("osName", profile.osName);
+            if (profile.osVersion != null) clientObj.put("osVersion", profile.osVersion);
+            if (profile.deviceMake != null) clientObj.put("deviceMake", profile.deviceMake);
+            if (profile.deviceModel != null) clientObj.put("deviceModel", profile.deviceModel);
+            if (profile.androidSdkVersion > 0) {
+                clientObj.put("androidSdkVersion", profile.androidSdkVersion);
+            }
+
+            JSONObject contentPlaybackCtx = new JSONObject()
+                    .put("html5Preference", "HTML5_PREF_WANTS");
+            if (signatureTimestamp != null) {
+                contentPlaybackCtx.put("signatureTimestamp", signatureTimestamp);
+            }
+
+            JSONObject payload = new JSONObject()
+                    .put("context", new JSONObject().put("client", clientObj))
+                    .put("videoId", videoId)
+                    .put("playbackContext", new JSONObject()
+                            .put("contentPlaybackContext", contentPlaybackCtx))
+                    .put("contentCheckOk", true)
+                    .put("racyCheckOk", true);
+
+            Request.Builder reqBuilder = new Request.Builder()
+                    .url(PLAYER_ENDPOINT)
+                    .post(RequestBody.create(payload.toString(), JSON_MEDIA))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header("Origin", YOUTUBE_ORIGIN)
+                    .header("X-Origin", YOUTUBE_ORIGIN)
+                    .header("Referer", YOUTUBE_ORIGIN + "/watch?v=" + videoId)
+                    .header("X-Youtube-Client-Name", profile.clientIdHeader)
+                    .header("X-Youtube-Client-Version", effectiveVersion)
+                    .header("X-Goog-AuthUser", "0")
+                    .header("User-Agent", profile.userAgent);
+
+            if (mode == OAuthStore.AuthMode.COOKIE) {
+                reqBuilder.header("Cookie", cookieHeader);
+                reqBuilder.header("Authorization",
+                        YouTubeCookieAuth.buildSapisidHashHeader(sapisid, YOUTUBE_ORIGIN));
+                reqBuilder.header("X-Youtube-Bootstrap-Logged-In", "true");
+            } else {
+                reqBuilder.header("Authorization", "Bearer " + accessToken);
+            }
+
+            try (Response resp = client.newCall(reqBuilder.build()).execute()) {
+                ResponseBody body = resp.body();
+                String bodyStr = body != null ? body.string() : "";
+                if (!resp.isSuccessful() || bodyStr.isEmpty()) {
+                    Log.d("TubePocket", "Auth InnerTube player (" + profile.clientName
+                            + ") for " + videoId + ": http=" + resp.code());
+                    continue;
+                }
+                JSONObject root = new JSONObject(bodyStr);
+                JSONObject playability = root.optJSONObject("playabilityStatus");
+                String status = playability != null ? playability.optString("status", "") : "";
+                String reason = playability != null ? playability.optString("reason", "") : "";
+                Log.d("TubePocket", "Auth InnerTube player (" + profile.clientName
+                        + ") for " + videoId + ": http=" + resp.code()
+                        + " status=" + status + " reason=" + reason);
+                if (!status.isEmpty()) lastStatus = status;
+                if (!reason.isEmpty()) lastReason = reason;
+                if ("OK".equalsIgnoreCase(status)) {
+                    ExtractedVideo parsed = parseInnerTubePlayerResponse(root, url, videoId);
+                    if (parsed != null) {
+                        return parsed;
+                    }
+                }
+            } catch (Exception e) {
+                Log.w("TubePocket", "Auth InnerTube player (" + profile.clientName
+                        + ") error for " + videoId + ": " + e.getMessage());
+            }
+        }
+
+        String origMsg = originalError.getMessage() != null ? originalError.getMessage() : "";
+        boolean isAgeOrLogin = "LOGIN_REQUIRED".equalsIgnoreCase(lastStatus)
+                || containsIgnoreCase(lastReason, "confirm your age")
+                || containsIgnoreCase(lastReason, "sign in")
+                || containsIgnoreCase(origMsg, "LOGIN_REQUIRED")
+                || containsIgnoreCase(origMsg, "confirm your age");
+
+        if (isAgeOrLogin && mode == OAuthStore.AuthMode.OAUTH) {
+            throw new IllegalStateException(
+                    "This video requires age confirmation via YouTube Browser Sign-In. "
+                            + "Tap here or open Account → Browser Sign-In.");
+        }
+        if (isAgeOrLogin && mode == OAuthStore.AuthMode.COOKIE) {
+            String detail = !lastReason.isEmpty() ? lastReason : origMsg;
+            throw new IllegalStateException(
+                    "YouTube rejected playback (" + (!lastStatus.isEmpty() ? lastStatus : "LOGIN_REQUIRED")
+                            + "): " + detail + ". Try signing in again via Account → Browser Sign-In.");
+        }
+        if (!lastReason.isEmpty()) {
+            throw new IllegalStateException(
+                    (!lastStatus.isEmpty() ? lastStatus + ": " : "") + lastReason);
+        }
+        return null;
+    }
+
+    private static final class ResolvedFormat {
+        @NonNull final JSONObject fmt;
+        @NonNull final String url;
+
+        ResolvedFormat(@NonNull JSONObject fmt, @NonNull String url) {
+            this.fmt = fmt;
+            this.url = url;
+        }
+    }
+
+    @Nullable
+    private static String resolveFormatUrl(@NonNull JSONObject fmt, @NonNull String videoId) {
+        String rawUrl = fmt.optString("url", "").trim();
+        if (rawUrl.isEmpty()) {
+            String cipher = fmt.optString("signatureCipher", fmt.optString("cipher", "")).trim();
+            if (!cipher.isEmpty()) {
+                String baseUrl = null;
+                String sParam = null;
+                String spParam = "sig";
+                for (String pair : cipher.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq <= 0) continue;
+                    try {
+                        String key = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8.name());
+                        String val = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8.name());
+                        if ("url".equals(key)) {
+                            baseUrl = val;
+                        } else if ("s".equals(key)) {
+                            sParam = val;
+                        } else if ("sp".equals(key) && !val.isEmpty()) {
+                            spParam = val;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (baseUrl != null && !baseUrl.isEmpty()) {
+                    if (sParam != null && !sParam.isEmpty()) {
+                        try {
+                            String deciphered = YoutubeJavaScriptPlayerManager.deobfuscateSignature(
+                                    videoId, sParam);
+                            if (deciphered != null && !deciphered.isEmpty()) {
+                                String sep = baseUrl.contains("?") ? "&" : "?";
+                                rawUrl = baseUrl + sep + spParam + "=" + Uri.encode(deciphered);
+                            }
+                        } catch (Throwable e) {
+                            Log.w("TubePocket", "Signature decipher failed for " + videoId
+                                    + ": " + e.getMessage());
+                        }
+                    } else {
+                        rawUrl = baseUrl;
+                    }
+                }
+            }
+        }
+        if (rawUrl.isEmpty()) return null;
+        try {
+            String nFixed = YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(
+                    videoId, rawUrl);
+            if (nFixed != null && !nFixed.isEmpty()) {
+                return nFixed;
+            }
+        } catch (Throwable e) {
+            Log.w("TubePocket", "Throttling n-param deobfuscation skipped for " + videoId
+                    + ": " + e.getMessage());
+        }
+        return rawUrl;
+    }
+
+    @Nullable
+    private static ExtractedVideo parseInnerTubePlayerResponse(
+            @NonNull JSONObject root,
+            @NonNull String url,
+            @NonNull String videoId) {
+        JSONObject streamingData = root.optJSONObject("streamingData");
+        if (streamingData == null) return null;
+
+        String rawHls = streamingData.optString("hlsManifestUrl", "");
+        String hlsUrl = !rawHls.trim().isEmpty() ? rawHls.trim() : null;
+
+        JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
+        JSONArray progressive = streamingData.optJSONArray("formats");
+
+        List<ResolvedFormat> audioFormats = new ArrayList<>();
+        List<ResolvedFormat> videoFormats = new ArrayList<>();
+        if (adaptive != null) {
+            for (int i = 0; i < adaptive.length(); i++) {
+                JSONObject fmt = adaptive.optJSONObject(i);
+                if (fmt == null) continue;
+                String streamUrl = resolveFormatUrl(fmt, videoId);
+                if (streamUrl == null || streamUrl.isEmpty()) continue;
+                String mime = fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
+                if (mime.startsWith("audio/")) {
+                    audioFormats.add(new ResolvedFormat(fmt, streamUrl));
+                } else if (mime.startsWith("video/")) {
+                    videoFormats.add(new ResolvedFormat(fmt, streamUrl));
+                }
+            }
+        }
+
+        Map<String, List<ResolvedFormat>> groupedAudio = new LinkedHashMap<>();
+        for (ResolvedFormat rf : audioFormats) {
+            JSONObject trackObj = rf.fmt.optJSONObject("audioTrack");
+            String trackId = trackObj != null ? trackObj.optString("id", "").trim() : "";
+            String key = !trackId.isEmpty() ? trackId : "default";
+            groupedAudio.computeIfAbsent(key, k -> new ArrayList<>()).add(rf);
+        }
+
+        List<ExtractedVideo.AudioTrackOption> audioTracks = new ArrayList<>(groupedAudio.size());
+        ResolvedFormat defaultBestAudio = null;
+        for (Map.Entry<String, List<ResolvedFormat>> entry : groupedAudio.entrySet()) {
+            ResolvedFormat best = pickBestInnerTubeAudio(entry.getValue());
+            if (best == null) continue;
+            JSONObject trackObj = best.fmt.optJSONObject("audioTrack");
+            String displayName = trackObj != null ? trackObj.optString("displayName", "").trim() : "";
+            boolean isDefault = trackObj != null && trackObj.optBoolean("audioIsDefault", false);
+            boolean isOrig = isDefault || containsIgnoreCase(displayName, "original");
+            int sortOrder = isOrig ? 0 : (trackObj == null ? 1 : 2);
+            if (defaultBestAudio == null || isOrig) {
+                defaultBestAudio = best;
+            }
+            String baseName = !displayName.isEmpty() ? displayName : "Original";
+            String label = isOrig && !containsIgnoreCase(baseName, "original")
+                    ? baseName + " (Original)" : baseName;
+            String shortLabel = isOrig || trackObj == null ? "Orig"
+                    : baseName.substring(0, Math.min(4, baseName.length())).toUpperCase(Locale.ROOT);
+            String codec = extractCodecOrContainer(best.fmt.optString("mimeType", ""), "audio");
+            audioTracks.add(new ExtractedVideo.AudioTrackOption(
+                    entry.getKey(),
+                    label,
+                    shortLabel,
+                    best.url,
+                    codec,
+                    null,
+                    isOrig || trackObj == null,
+                    sortOrder));
+        }
+        audioTracks.sort((a, b) -> {
+            int cmp = Integer.compare(a.sortOrder, b.sortOrder);
+            return cmp != 0 ? cmp : a.label.compareToIgnoreCase(b.label);
+        });
+        if (defaultBestAudio == null && !audioFormats.isEmpty()) {
+            defaultBestAudio = pickBestInnerTubeAudio(audioFormats);
+        }
+
+        String bestAudioUrl = defaultBestAudio != null ? defaultBestAudio.url : null;
+        String bestAudioCodec = defaultBestAudio != null
+                ? extractCodecOrContainer(defaultBestAudio.fmt.optString("mimeType", ""), "audio") : null;
+
+        boolean hwAv1 = HardwareCodecSupport.hasHardwareAv1();
+        boolean hwVp9 = HardwareCodecSupport.hasHardwareVp9();
+        Map<String, ExtractedVideo.QualityOption> byLabel = new LinkedHashMap<>();
+
+        if (bestAudioUrl != null) {
+            Map<String, Integer> rankByLabel = new LinkedHashMap<>();
+            List<ResolvedFormat> sortedVideos = new ArrayList<>(videoFormats);
+            sortedVideos.sort((a, b) -> Integer.compare(
+                    b.fmt.optInt("height", 0), a.fmt.optInt("height", 0)));
+            for (ResolvedFormat rf : sortedVideos) {
+                int height = rf.fmt.optInt("height", 0);
+                int width = rf.fmt.optInt("width", 0);
+                int fps = rf.fmt.optInt("fps", 30);
+                String mime = rf.fmt.optString("mimeType", "");
+                String codec = extractCodecOrContainer(mime, "video");
+                String label = rf.fmt.optString("qualityLabel", "").trim();
+                if (label.isEmpty()) {
+                    label = height > 0 ? (fps > 30 ? height + "p" + fps : height + "p") : "Video";
+                }
+                int rank = videoCodecRankForString(
+                        codec,
+                        mime.toLowerCase(Locale.ROOT).contains("webm"),
+                        hwAv1,
+                        hwVp9);
+                Integer prevRank = rankByLabel.get(label);
+                if (prevRank == null || rank > prevRank) {
+                    rankByLabel.put(label, rank);
+                    byLabel.put(label, new ExtractedVideo.QualityOption(
+                            label, codec, rf.url, bestAudioUrl, null, false, height, width));
+                }
+            }
+        }
+
+        if (byLabel.isEmpty() && progressive != null) {
+            for (int i = progressive.length() - 1; i >= 0; i--) {
+                JSONObject fmt = progressive.optJSONObject(i);
+                if (fmt == null) continue;
+                String mime = fmt.optString("mimeType", "");
+                if (!mime.toLowerCase(Locale.ROOT).startsWith("video/")) continue;
+                String streamUrl = resolveFormatUrl(fmt, videoId);
+                if (streamUrl == null || streamUrl.isEmpty()) continue;
+                int height = fmt.optInt("height", 0);
+                int width = fmt.optInt("width", 0);
+                String label = fmt.optString("qualityLabel", "").trim();
+                if (label.isEmpty()) label = height > 0 ? (height + "p") : "MP4";
+                if (!byLabel.containsKey(label)) {
+                    byLabel.put(label, new ExtractedVideo.QualityOption(
+                            label,
+                            extractCodecOrContainer(mime, "mp4"),
+                            streamUrl,
+                            null,
+                            null,
+                            false,
+                            height,
+                            width));
+                }
+            }
+        }
+
+        if (byLabel.isEmpty() && hlsUrl != null) {
+            byLabel.put("Auto (HLS)", new ExtractedVideo.QualityOption(
+                    "Auto (HLS)", "HLS", hlsUrl, null, null, true, 0, 0));
+        }
+
+        if (byLabel.isEmpty() && bestAudioUrl == null) {
+            return null;
+        }
+
+        JSONObject details = root.optJSONObject("videoDetails");
+        String title = nonEmpty(details != null ? details.optString("title", "") : null, "YouTube video");
+        String uploader = nonEmpty(details != null ? details.optString("author", "") : null, "");
+        long duration = parseLongSafe(details != null ? details.optString("lengthSeconds", "0") : "0", 0L);
+        long viewCount = parseLongSafe(details != null ? details.optString("viewCount", "-1") : "-1", -1L);
+        String thumb = pickBestInnerTubeThumb(details != null ? details.optJSONObject("thumbnail") : null);
+
+        JSONObject micro = root.optJSONObject("microformat");
+        JSONObject pmr = micro != null ? micro.optJSONObject("playerMicroformatRenderer") : null;
+        String rawDate = pmr != null
+                ? nonEmpty(pmr.optString("publishDate", ""), pmr.optString("uploadDate", ""))
+                : "";
+        String uploadDateTime = null;
+        if (!rawDate.isEmpty()) {
+            String formatted = formatIsoDateTime(rawDate);
+            uploadDateTime = formatted != null ? formatted : rawDate;
+        }
+
+        JSONObject playability = root.optJSONObject("playabilityStatus");
+        boolean ageRestricted = (pmr != null && pmr.has("isFamilySafe")
+                && !pmr.optBoolean("isFamilySafe", true))
+                || (playability != null && playability.optInt("desktopLegacyAgeGateReason", 0) > 0);
+        if (ageRestricted) {
+            markAgeRestricted(videoId);
+        }
+
+        List<ExtractedVideo.SubtitleOption> subtitles = extractInnerTubeSubtitles(root);
+        VideoItem item = new VideoItem(url, title, uploader, thumb, Math.max(0L, duration), uploadDateTime);
+        return new ExtractedVideo(
+                item,
+                videoId,
+                uploadDateTime,
+                viewCount,
+                -1L,
+                -1L,
+                new ArrayList<>(byLabel.values()),
+                bestAudioUrl,
+                bestAudioCodec,
+                null,
+                hlsUrl,
+                List.of(),
+                subtitles,
+                audioTracks,
+                ageRestricted);
+    }
+
+    @Nullable
+    private static ResolvedFormat pickBestInnerTubeAudio(@NonNull List<ResolvedFormat> list) {
+        ResolvedFormat best = null;
+        int bestCodec = -1;
+        int bestCap = -1;
+        int bestBr = -1;
+        for (ResolvedFormat rf : list) {
+            String mime = rf.fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
+            String codec = extractCodecOrContainer(mime, "audio");
+            int codecRank = audioCodecRank(codec, mime.contains("mp4"), mime.contains("opus"));
+            int br = rf.fmt.optInt("averageBitrate", rf.fmt.optInt("bitrate", 0));
+            int cap = br <= 192_000 ? 1 : 0;
+            if (best == null
+                    || codecRank > bestCodec
+                    || (codecRank == bestCodec && cap > bestCap)
+                    || (codecRank == bestCodec && cap == bestCap && br > bestBr)) {
+                best = rf;
+                bestCodec = codecRank;
+                bestCap = cap;
+                bestBr = br;
+            }
+        }
+        return best;
+    }
+
+    @NonNull
+    private static List<ExtractedVideo.SubtitleOption> extractInnerTubeSubtitles(@NonNull JSONObject root) {
+        JSONObject captions = root.optJSONObject("captions");
+        JSONObject renderer = captions != null
+                ? captions.optJSONObject("playerCaptionsTracklistRenderer") : null;
+        JSONArray tracks = renderer != null ? renderer.optJSONArray("captionTracks") : null;
+        if (tracks == null || tracks.length() == 0) return List.of();
+
+        Map<String, ExtractedVideo.SubtitleOption> map = new LinkedHashMap<>();
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject tr = tracks.optJSONObject(i);
+            if (tr == null) continue;
+            String baseUrl = tr.optString("baseUrl", "").trim();
+            if (baseUrl.isEmpty()) continue;
+            String lang = nonEmpty(tr.optString("languageCode", ""), "und");
+            boolean auto = "asr".equalsIgnoreCase(tr.optString("kind", ""));
+            JSONObject nameObj = tr.optJSONObject("name");
+            String display = "";
+            if (nameObj != null) {
+                display = nameObj.optString("simpleText", "").trim();
+                if (display.isEmpty()) {
+                    JSONArray runs = nameObj.optJSONArray("runs");
+                    if (runs != null && runs.length() > 0 && runs.optJSONObject(0) != null) {
+                        display = runs.optJSONObject(0).optString("text", "").trim();
+                    }
+                }
+            }
+            if (display.isEmpty()) display = lang;
+            String label = auto && !containsIgnoreCase(display, "auto")
+                    ? display + " (auto)" : display;
+            String key = lang.toLowerCase(Locale.ROOT) + "|" + auto;
+            map.putIfAbsent(key, new ExtractedVideo.SubtitleOption(label, lang, baseUrl, auto));
+        }
+        List<ExtractedVideo.SubtitleOption> result = new ArrayList<>(map.values());
+        result.sort((a, b) -> {
+            int autoCmp = Boolean.compare(a.autoGenerated, b.autoGenerated);
+            return autoCmp != 0 ? autoCmp : a.label.compareToIgnoreCase(b.label);
+        });
+        return result;
+    }
+
+    @NonNull
+    private static String extractCodecOrContainer(@NonNull String mimeType, @NonNull String fallback) {
+        int idx = mimeType.indexOf("codecs=\"");
+        if (idx >= 0) {
+            int start = idx + 8;
+            int end = mimeType.indexOf('"', start);
+            if (end > start) {
+                return mimeType.substring(start, end).trim();
+            }
+        }
+        String lower = mimeType.toLowerCase(Locale.ROOT);
+        if (lower.contains("webm")) return "webm";
+        if (lower.contains("mp4")) return "mp4";
+        return fallback;
+    }
+
+    @Nullable
+    private static String pickBestInnerTubeThumb(@Nullable JSONObject thumbObj) {
+        if (thumbObj == null) return null;
+        JSONArray arr = thumbObj.optJSONArray("thumbnails");
+        if (arr == null || arr.length() == 0) return null;
+        String bestUrl = null;
+        int bestWidth = -1;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            if (item == null) continue;
+            String u = item.optString("url", "").trim();
+            if (u.isEmpty()) continue;
+            int w = item.optInt("width", 0);
+            if (bestUrl == null || w >= bestWidth) {
+                bestUrl = u.startsWith("//") ? "https:" + u : u;
+                bestWidth = w;
+            }
+        }
+        return bestUrl;
+    }
+
+    private static boolean containsIgnoreCase(@Nullable String haystack, @NonNull String needle) {
+        return haystack != null && haystack.toLowerCase(Locale.ROOT)
+                .contains(needle.toLowerCase(Locale.ROOT));
+    }
+
+    private static long parseLongSafe(@Nullable String raw, long fallback) {
+        if (raw == null || raw.trim().isEmpty()) return fallback;
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 
     @NonNull

@@ -8,79 +8,243 @@
     android:orientation="vertical">
 
     <LinearLayout
-        android:id="@+id/search_bar_container"
+        android:id="@+id/top_header_container"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/tp_surface"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp">
+        android:orientation="vertical">
 
-        <EditText
-            android:id="@+id/search_input"
-            android:layout_width="0dp"
-            android:layout_height="42dp"
-            android:layout_weight="1"
-            android:background="@color/tp_surface_elevated"
-            android:hint="@string/search_hint"
-            android:imeOptions="actionSearch"
-            android:inputType="textUri"
-            android:maxLines="1"
-            android:paddingHorizontal="12dp"
-            android:textColor="@color/tp_text_primary"
-            android:textColorHint="@color/tp_text_secondary"
-            android:textSize="14sp" />
-
-        <ImageButton
-            android:id="@+id/btn_voice_search"
-            android:layout_width="40dp"
-            android:layout_height="42dp"
-            android:layout_marginStart="6dp"
-            android:background="@color/tp_surface_elevated"
-            android:contentDescription="Voice search"
-            android:padding="9dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_mic" />
-
-        <TextView
-            android:id="@+id/btn_voice_lang"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_marginStart="2dp"
-            android:background="@color/tp_surface_elevated"
-            android:clickable="true"
-            android:contentDescription="Voice search language"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="8dp"
-            android:text="Auto ▾"
-            android:textColor="@color/tp_text_primary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_search"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_marginStart="6dp"
-            android:minWidth="46dp"
+        <LinearLayout
+            android:id="@+id/top_account_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/tp_surface"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingHorizontal="10dp"
-            android:text="Go"
-            android:textAllCaps="false" />
+            android:paddingTop="6dp"
+            android:paddingBottom="4dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_account"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_marginStart="6dp"
-            android:minWidth="56dp"
-            android:paddingHorizontal="8dp"
-            android:text="Sign in"
-            android:textAllCaps="false"
-            android:textColor="@color/tp_text_primary"
-            android:textSize="12sp" />
+            <TextView
+                android:id="@+id/header_info"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="TubePocket • Guest"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_refresh"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:clickable="true"
+                android:contentDescription="Refresh"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="↻"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_car_share"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Car"
+                android:textColor="@color/tp_text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_account"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:minWidth="56dp"
+                android:paddingHorizontal="10dp"
+                android:text="Sign in"
+                android:textAllCaps="false"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="11sp"
+                app:strokeColor="@color/tp_divider" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/search_bar_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/tp_surface"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="8dp">
+
+            <EditText
+                android:id="@+id/search_input"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="@color/tp_surface_elevated"
+                android:hint="@string/search_hint"
+                android:imeOptions="actionSearch"
+                android:inputType="textUri"
+                android:maxLines="1"
+                android:paddingHorizontal="12dp"
+                android:textColor="@color/tp_text_primary"
+                android:textColorHint="@color/tp_text_secondary"
+                android:textSize="14sp" />
+
+            <ImageButton
+                android:id="@+id/btn_voice_search"
+                android:layout_width="40dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:background="@color/tp_surface_elevated"
+                android:contentDescription="Voice search"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_mic" />
+
+            <TextView
+                android:id="@+id/btn_voice_lang"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginStart="2dp"
+                android:background="@color/tp_surface_elevated"
+                android:clickable="true"
+                android:contentDescription="Voice search language"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Auto ▾"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_search"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:minWidth="46dp"
+                android:paddingHorizontal="10dp"
+                android:text="Go"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/voice_listening_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#3B151B"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="7dp"
+            android:visibility="gone">
+
+            <View
+                android:id="@+id/voice_level_bar"
+                android:layout_width="28dp"
+                android:layout_height="6dp"
+                android:background="@color/tp_accent" />
+
+            <TextView
+                android:id="@+id/voice_listening_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Listening… speak now"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_voice_stop"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Stop"
+                android:textColor="@color/tp_accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/car_status_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/tp_surface_elevated"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/car_status_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_car_bar_primary"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="QR"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_car_bar_action"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Stop"
+                android:textColor="@color/tp_accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
@@ -140,6 +304,424 @@
             android:text="✕"
             android:textColor="@color/tp_text_secondary"
             android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/car_remote_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/tp_surface"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/remote_device_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Casting to Receiver"
+                android:textColor="@color/tp_accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/remote_state_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Idle"
+                android:textColor="@color/tp_text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_remote_disconnect"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="9dp"
+                android:text="Disconnect"
+                android:textColor="@color/tp_accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/remote_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="Connected — tap any video to play on receiver"
+            android:textColor="@color/tp_text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/remote_meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Synced headless controls"
+                android:textColor="@color/tp_text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/remote_quality_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
+                android:text="HD"
+                android:textColor="@color/tp_accent"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/remote_stats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/tp_text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/remote_time_pos"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0:00"
+                android:textColor="@color/tp_text_secondary"
+                android:textSize="11sp" />
+
+            <SeekBar
+                android:id="@+id/remote_seek_bar"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="4dp"
+                android:layout_weight="1"
+                android:max="1000"
+                android:progressTint="@color/tp_accent"
+                android:thumbTint="@color/tp_accent" />
+
+            <TextView
+                android:id="@+id/remote_time_dur"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0:00"
+                android:textColor="@color/tp_text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_remote_back"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="46dp"
+                android:paddingHorizontal="8dp"
+                android:text="-10s"
+                android:textAllCaps="false"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="11sp"
+                app:strokeColor="@color/tp_divider" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_remote_play_pause"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="62dp"
+                android:paddingHorizontal="12dp"
+                android:text="Play"
+                android:textAllCaps="false"
+                android:textSize="11sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_remote_fwd"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="4dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="46dp"
+                android:paddingHorizontal="8dp"
+                android:text="+10s"
+                android:textAllCaps="false"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="11sp"
+                app:strokeColor="@color/tp_divider" />
+
+            <TextView
+                android:id="@+id/remote_vol_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="Vol"
+                android:textColor="@color/tp_text_secondary"
+                android:textSize="11sp" />
+
+            <SeekBar
+                android:id="@+id/remote_volume_bar"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:max="15"
+                android:progressTint="@color/tp_accent"
+                android:thumbTint="@color/tp_accent" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_prev"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="Prev"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_next"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="Next"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_quality"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="HD"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_speed"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="1.0x"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_dub"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="Dub: Orig"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_cc"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="CC"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_loop"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="Loop"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_audio"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="Audio Only"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_mini"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="Mini Player"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_remote_fullscreen"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="4dp"
+                    android:text="Fullscreen"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tp_text_primary"
+                    android:textSize="11sp"
+                    app:strokeColor="@color/tp_divider" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:background="@color/tp_divider" />
     </LinearLayout>
 
     <LinearLayout
@@ -342,7 +924,10 @@
                 android:id="@+id/video_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
                 android:ellipsize="end"
+                android:focusable="true"
                 android:maxLines="2"
                 android:textColor="@color/tp_text_primary"
                 android:textSize="15sp"
@@ -364,6 +949,20 @@
                     android:maxLines="1"
                     android:textColor="@color/tp_text_secondary"
                     android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/age_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:background="#D9B71C1C"
+                    android:paddingHorizontal="7dp"
+                    android:paddingVertical="2dp"
+                    android:text="18+"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/mode_badge"
@@ -395,6 +994,18 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:textColor="#FF8A80"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_handoff_to_receiver"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Send to Receiver &amp; Sync"
+                android:textAllCaps="false"
                 android:textSize="12sp"
                 android:visibility="gone" />
 
@@ -691,6 +1302,19 @@
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_playlist_delete"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:minWidth="48dp"
+            android:paddingHorizontal="8dp"
+            android:text="Delete"
+            android:textAllCaps="false"
+            android:textColor="#FF8A80"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_playlist_play_all"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
@@ -701,16 +1325,54 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/queue_header_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/tp_surface_elevated"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/queue_header_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Queue"
+            android:textColor="@color/tp_text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_queue_clear"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:minWidth="48dp"
+            android:paddingHorizontal="8dp"
+            android:text="Clear Queue"
+            android:textAllCaps="false"
+            android:textColor="#FF8A80"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <FrameLayout
         android:id="@+id/list_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:background="@color/tp_bg">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/video_list"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@color/tp_bg"
             android:clipToPadding="false"
             android:paddingVertical="4dp" />
 

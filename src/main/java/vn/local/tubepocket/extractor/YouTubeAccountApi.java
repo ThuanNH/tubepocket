@@ -13,6 +13,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -20,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -40,20 +44,105 @@ public final class YouTubeAccountApi {
     private static final String INNERTUBE_BROWSE = ORIGIN_YOUTUBE + "/youtubei/v1/browse?prettyPrint=false";
     private static final String INNERTUBE_SEARCH = ORIGIN_YOUTUBE + "/youtubei/v1/search?prettyPrint=false";
     private static final String INNERTUBE_ACCOUNT_MENU = ORIGIN_YOUTUBE + "/youtubei/v1/account/account_menu?prettyPrint=false";
+    private static final String INNERTUBE_EDIT_PLAYLIST = ORIGIN_YOUTUBE + "/youtubei/v1/browse/edit_playlist?prettyPrint=false";
     private static final String WEB_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    private static final String MWEB_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    private static final String FALLBACK_WEB_CLIENT_VERSION = "2.20260401.00.00";
+    private static final long CLIENT_VERSION_TTL_MS = 6L * 60L * 60L * 1000L;
+    private static final long CLIENT_VERSION_FAIL_COOLDOWN_MS = 10L * 60L * 1000L;
+    private static final Pattern INNERTUBE_VER_PATTERN =
+            Pattern.compile("\"INNERTUBE_CLIENT_VERSION\"\\s*:\\s*\"([0-9.]+)\"");
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
 
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final Map<String, Boolean> DATA_API_ATTEMPTED =
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-                    return size() > 400;
+    private static final ClientVersionCache WEB_VERSION_CACHE =
+            new ClientVersionCache("WEB", "https://www.youtube.com/?hl=en", WEB_UA);
+    private static final ClientVersionCache MWEB_VERSION_CACHE =
+            new ClientVersionCache("MWEB", "https://m.youtube.com/?hl=en", MWEB_UA);
+
+    private static final class ClientVersionCache {
+        final String label;
+        final String url;
+        final String userAgent;
+        String cachedVersion;
+        long checkedAtMs;
+
+        ClientVersionCache(@NonNull String label, @NonNull String url, @NonNull String userAgent) {
+            this.label = label;
+            this.url = url;
+            this.userAgent = userAgent;
+        }
+
+        synchronized String getOrFetch(@NonNull String fallback) {
+            long now = System.currentTimeMillis();
+            if (cachedVersion != null && now - checkedAtMs < CLIENT_VERSION_TTL_MS) {
+                return cachedVersion;
+            }
+            if (cachedVersion == null && checkedAtMs > 0L
+                    && now - checkedAtMs < CLIENT_VERSION_FAIL_COOLDOWN_MS) {
+                return fallback;
+            }
+            checkedAtMs = now;
+            String resolved = fetchClientVersionFromPage(url, userAgent);
+            if (resolved != null && !resolved.isEmpty()) {
+                cachedVersion = resolved;
+                Log.i(TAG, "Resolved dynamic " + label + " clientVersion=" + resolved);
+                return resolved;
+            }
+            return cachedVersion != null ? cachedVersion : fallback;
+        }
+    }
+
+    @NonNull
+    public static String getWebClientVersion() {
+        return WEB_VERSION_CACHE.getOrFetch(FALLBACK_WEB_CLIENT_VERSION);
+    }
+
+    @NonNull
+    public static String getMwebClientVersion() {
+        String webFallback = WEB_VERSION_CACHE.cachedVersion != null
+                ? WEB_VERSION_CACHE.cachedVersion : FALLBACK_WEB_CLIENT_VERSION;
+        return MWEB_VERSION_CACHE.getOrFetch(webFallback);
+    }
+
+    @Nullable
+    private static String fetchClientVersionFromPage(@NonNull String url, @NonNull String userAgent) {
+        Request req = new Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", "text/html")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .get()
+                .build();
+        OkHttpClient http = OkHttpDownloader.getInstance().getClient();
+        try (Response resp = http.newCall(req).execute()) {
+            ResponseBody body = resp.body();
+            if (!resp.isSuccessful() || body == null) return null;
+            InputStream in = body.byteStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            String tail = "";
+            int read;
+            while (total < 262_144 && (read = in.read(buf)) != -1) {
+                total += read;
+                String chunk = new String(buf, 0, read, StandardCharsets.UTF_8);
+                String combined = tail + chunk;
+                Matcher m = INNERTUBE_VER_PATTERN.matcher(combined);
+                if (m.find()) {
+                    return m.group(1);
                 }
-            };
+                tail = combined.length() > 64 ? combined.substring(combined.length() - 64) : combined;
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "Dynamic clientVersion fetch failed for " + url + ": " + error.getMessage());
+        }
+        return null;
+    }
 
     public static final class HomeResult {
         @NonNull public final String sourceLabel;
@@ -193,72 +282,6 @@ public final class YouTubeAccountApi {
         });
     }
 
-    public static void enrichVideoMetadataBatch(
-            @NonNull OAuthStore store,
-            @NonNull List<VideoItem> items,
-            @NonNull Runnable onUpdated) {
-        if (!store.isSignedIn() || store.getAuthMode() == OAuthStore.AuthMode.COOKIE || items.isEmpty()) {
-            return;
-        }
-        List<String> batch = new ArrayList<>();
-        synchronized (DATA_API_ATTEMPTED) {
-            for (VideoItem item : items) {
-                String id = item.extractVideoId();
-                if (id == null || id.isEmpty() || DATA_API_ATTEMPTED.containsKey(id)) continue;
-                YouTubeRepository.VideoStats cached = YouTubeRepository.getCachedStats(id);
-                if (cached != null && cached.isExactDateTime && cached.likes >= 0) {
-                    DATA_API_ATTEMPTED.put(id, Boolean.TRUE);
-                    continue;
-                }
-                DATA_API_ATTEMPTED.put(id, Boolean.TRUE);
-                batch.add(id);
-                if (batch.size() >= 50) break;
-            }
-        }
-        if (batch.isEmpty()) return;
-
-        EXECUTOR.execute(() -> {
-            try {
-                String token = DeviceOAuthManager.getValidAccessToken(store);
-                String url = DATA_API + "/videos?part=snippet,statistics&id="
-                        + Uri.encode(String.join(",", batch));
-                JSONObject json = getJson(url, token);
-                JSONArray array = json.optJSONArray("items");
-                if (array == null || array.length() == 0) return;
-
-                int enrichedCount = 0;
-                for (int i = 0; i < array.length(); i++) {
-                    JSONObject obj = array.optJSONObject(i);
-                    if (obj == null) continue;
-                    String id = obj.optString("id", "");
-                    if (id.isEmpty()) continue;
-
-                    JSONObject snippet = obj.optJSONObject("snippet");
-                    String publishedAt = snippet != null ? snippet.optString("publishedAt", "") : "";
-                    String exactDateTime = YouTubeRepository.formatIsoDateTime(publishedAt);
-
-                    long likes = -1L;
-                    JSONObject stats = obj.optJSONObject("statistics");
-                    if (stats != null && stats.has("likeCount")) {
-                        try {
-                            likes = Long.parseLong(stats.optString("likeCount", "-1"));
-                        } catch (NumberFormatException ignored) {
-                        }
-                    }
-
-                    YouTubeRepository.mergeCachedMeta(id, exactDateTime, exactDateTime != null, likes);
-                    enrichedCount++;
-                }
-                if (enrichedCount > 0) {
-                    Log.i(TAG, "Enriched " + enrichedCount + " videos via YouTube Data API");
-                    MAIN.post(onUpdated);
-                }
-            } catch (Throwable error) {
-                Log.w(TAG, "Batch video metadata enrichment failed: " + error.getMessage());
-            }
-        });
-    }
-
     @NonNull
     private static String fetchAccountProfileSync(@NonNull String token, @NonNull OAuthStore store)
             throws IOException, JSONException {
@@ -282,8 +305,20 @@ public final class YouTubeAccountApi {
                 }
             }
         }
-        store.saveAccountProfile(title, likesId);
+        String email = fetchOAuthEmailSync(token);
+        store.saveAccountProfile(title, email, likesId);
         return title;
+    }
+
+    @Nullable
+    private static String fetchOAuthEmailSync(@NonNull String token) {
+        try {
+            JSONObject info = getJson("https://www.googleapis.com/oauth2/v3/userinfo", token);
+            String email = info.optString("email", "").trim();
+            return !email.isEmpty() ? email : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     @NonNull
@@ -685,7 +720,8 @@ public final class YouTubeAccountApi {
         if (name == null || name.isEmpty()) {
             name = "YouTube Account";
         }
-        store.saveAccountProfile(name, "LL");
+        String email = findActiveAccountEmail(root);
+        store.saveAccountProfile(name, email, "LL");
         return name;
     }
 
@@ -747,7 +783,7 @@ public final class YouTubeAccountApi {
     }
 
     @NonNull
-    static List<VideoItem> searchInnerTubeSync(@NonNull String query)
+    public static List<VideoItem> searchInnerTubeSync(@NonNull String query)
             throws IOException, JSONException {
         java.util.Locale locale = java.util.Locale.getDefault();
         String hl = locale.getLanguage() != null && !locale.getLanguage().isEmpty()
@@ -757,7 +793,7 @@ public final class YouTubeAccountApi {
 
         JSONObject client = new JSONObject()
                 .put("clientName", "WEB")
-                .put("clientVersion", "2.20260401.00.00")
+                .put("clientVersion", getWebClientVersion())
                 .put("hl", hl)
                 .put("gl", gl);
         JSONObject body = new JSONObject()
@@ -798,7 +834,7 @@ public final class YouTubeAccountApi {
 
         JSONObject client = new JSONObject()
                 .put("clientName", "WEB")
-                .put("clientVersion", "2.20260805.01.00")
+                .put("clientVersion", getWebClientVersion())
                 .put("hl", "en")
                 .put("gl", "US");
         JSONObject body = new JSONObject()
@@ -853,6 +889,33 @@ public final class YouTubeAccountApi {
         } else if (node instanceof JSONArray arr) {
             for (int i = 0; i < arr.length(); i++) {
                 String found = findActiveAccountName(arr.opt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static String findActiveAccountEmail(@Nullable Object node) {
+        if (node instanceof JSONObject obj) {
+            for (String key : new String[]{
+                    "activeAccountHeaderRenderer", "googleAccountHeaderRenderer"}) {
+                JSONObject renderer = obj.optJSONObject(key);
+                if (renderer != null) {
+                    String email = readTextField(renderer.optJSONObject("email")).trim();
+                    if (email.contains("@")) return email;
+                }
+            }
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    String found = findActiveAccountEmail(obj.opt(names.optString(i)));
+                    if (found != null) return found;
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = findActiveAccountEmail(arr.opt(i));
                 if (found != null) return found;
             }
         }
@@ -928,6 +991,34 @@ public final class YouTubeAccountApi {
                 collectInnerTubePlaylists(arr.opt(i), out);
             }
         }
+    }
+
+    public static void addVideoToCookiePlaylist(
+            @NonNull OAuthStore store,
+            @NonNull String playlistId,
+            @NonNull String videoId,
+            @NonNull Callback<Boolean> callback) {
+        EXECUTOR.execute(() -> {
+            try {
+                if (store.getAuthMode() != OAuthStore.AuthMode.COOKIE) {
+                    throw new IOException("Adding to remote YouTube playlists requires Browser Sign-In.");
+                }
+                JSONArray actions = new JSONArray().put(new JSONObject()
+                        .put("action", "ACTION_ADD_VIDEO")
+                        .put("addedVideoId", videoId));
+                JSONObject extra = new JSONObject()
+                        .put("playlistId", playlistId)
+                        .put("actions", actions);
+                JSONObject resp = postWebInnerTube(store, INNERTUBE_EDIT_PLAYLIST, extra);
+                String status = resp.optString("status", "");
+                if (!status.isEmpty() && !"STATUS_SUCCEEDED".equalsIgnoreCase(status)) {
+                    throw new IOException("YouTube rejected playlist update (" + status + ")");
+                }
+                MAIN.post(() -> callback.onSuccess(true));
+            } catch (Throwable error) {
+                MAIN.post(() -> callback.onError(error));
+            }
+        });
     }
 
     private static long parseDurationText(@NonNull String text) {

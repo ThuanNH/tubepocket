@@ -3,6 +3,7 @@ package vn.local.tubepocket;
 import android.app.Application;
 import android.content.Intent;
 
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.pm.ShortcutInfoCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
@@ -13,7 +14,10 @@ import java.util.Set;
 
 import vn.local.tubepocket.auth.OAuthStore;
 import vn.local.tubepocket.data.HistoryStore;
+import vn.local.tubepocket.data.LocalPlaylistStore;
+import vn.local.tubepocket.data.QueueStore;
 import vn.local.tubepocket.extractor.OkHttpDownloader;
+import vn.local.tubepocket.extractor.YouTubeRepository;
 import vn.local.tubepocket.ui.MainActivity;
 
 public final class TubePocketApp extends Application {
@@ -22,19 +26,33 @@ public final class TubePocketApp extends Application {
     public static final String SHORTCUT_MINI = "share_mini";
 
     private HistoryStore historyStore;
+    private QueueStore queueStore;
+    private LocalPlaylistStore localPlaylistStore;
     private OAuthStore oAuthStore;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
         NewPipe.init(OkHttpDownloader.getInstance());
         historyStore = new HistoryStore(this);
+        queueStore = new QueueStore(this);
+        localPlaylistStore = new LocalPlaylistStore(this);
         oAuthStore = new OAuthStore(this);
+        YouTubeRepository.initAuth(oAuthStore);
         publishShareShortcuts();
     }
 
     public HistoryStore getHistoryStore() {
         return historyStore;
+    }
+
+    public QueueStore getQueueStore() {
+        return queueStore;
+    }
+
+    public LocalPlaylistStore getLocalPlaylistStore() {
+        return localPlaylistStore;
     }
 
     public OAuthStore getOAuthStore() {

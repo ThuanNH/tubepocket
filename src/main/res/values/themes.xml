@@ -1,14 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.TubePocket" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.TubePocket" parent="Theme.MaterialComponents.NoActionBar">
         <item name="colorPrimary">@color/tp_accent</item>
         <item name="colorPrimaryVariant">@color/tp_accent</item>
         <item name="colorOnPrimary">@color/tp_text_primary</item>
         <item name="colorSecondary">@color/tp_accent</item>
+        <item name="colorOnSecondary">@color/tp_text_primary</item>
+        <item name="colorSurface">@color/tp_surface</item>
+        <item name="colorOnSurface">@color/tp_text_primary</item>
+        <item name="android:colorBackground">@color/tp_bg</item>
+        <item name="colorOnBackground">@color/tp_text_primary</item>
         <item name="android:windowBackground">@color/tp_bg</item>
         <item name="android:statusBarColor">@color/tp_bg</item>
         <item name="android:navigationBarColor">@color/tp_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
         <item name="android:textColorPrimary">@color/tp_text_primary</item>
         <item name="android:textColorSecondary">@color/tp_text_secondary</item>
+        <item name="android:editTextColor">@color/tp_text_primary</item>
+        <item name="android:textColorHint">@color/tp_text_secondary</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.TubePocket.Dialog</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.TubePocket.Dialog</item>
+        <item name="popupMenuStyle">@style/Widget.TubePocket.PopupMenu</item>
+        <item name="android:popupMenuStyle">@style/Widget.TubePocket.PopupMenu</item>
+    </style>
+
+    <style name="ThemeOverlay.TubePocket.Dialog" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">
+        <item name="colorSurface">@color/tp_surface</item>
+        <item name="colorOnSurface">@color/tp_text_primary</item>
+        <item name="colorPrimary">@color/tp_accent</item>
+        <item name="android:background">@color/tp_surface</item>
+        <item name="android:textColorPrimary">@color/tp_text_primary</item>
+        <item name="android:textColorSecondary">@color/tp_text_secondary</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.TubePocket.DialogButton</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.TubePocket.DialogButton</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Widget.TubePocket.DialogButton</item>
+    </style>
+
+    <style name="Widget.TubePocket.DialogButton" parent="Widget.MaterialComponents.Button.TextButton.Dialog">
+        <item name="android:textColor">@color/tp_accent</item>
+    </style>
+
+    <style name="Widget.TubePocket.PopupMenu" parent="Widget.MaterialComponents.PopupMenu">
+        <item name="android:popupBackground">@color/tp_surface_elevated</item>
     </style>
 </resources>

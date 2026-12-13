@@ -22,6 +22,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
@@ -56,16 +57,24 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 import vn.local.tubepocket.TubePocketApp;
+import vn.local.tubepocket.data.QueueStore;
 import vn.local.tubepocket.data.VideoItem;
 import vn.local.tubepocket.extractor.ExtractedVideo;
 import vn.local.tubepocket.extractor.OkHttpDownloader;
 import vn.local.tubepocket.extractor.YouTubeRepository;
+import vn.local.tubepocket.share.CarReceiverServer;
 import vn.local.tubepocket.ui.MainActivity;
 
 @OptIn(markerClass = UnstableApi.class)
 public final class PlaybackService extends MediaSessionService {
     public interface StateListener {
         void onPlaybackStateUpdated();
+    }
+
+    public interface RemoteUiActionHandler {
+        boolean isReceiverFullscreen();
+        void onRemoteToggleFullscreen();
+        void onRemoteToggleMiniPlayer();
     }
 
     private static final String TAG = "TubePocket";
@@ -108,6 +117,9 @@ public final class PlaybackService extends MediaSessionService {
     private float playbackSpeed = 1.0f;
     private int loadSerial;
     private boolean retriedAfterError;
+    @Nullable private CarReceiverServer carReceiverServer;
+    @Nullable private volatile RemoteUiActionHandler remoteUiActionHandler;
+    @Nullable private QueueStore queueStore;
 
     public final class LocalBinder extends Binder {
         @NonNull
@@ -125,6 +137,11 @@ public final class PlaybackService extends MediaSessionService {
     public void onCreate() {
         super.onCreate();
         activeInstance = this;
+        if (getApplication() instanceof TubePocketApp app) {
+            queueStore = app.getQueueStore();
+            queue.clear();
+            queue.addAll(queueStore.getAll());
+        }
 
         OkHttpDataSource.Factory okHttpFactory = new OkHttpDataSource.Factory(
                 OkHttpDownloader.getInstance().getClient())
@@ -165,6 +182,13 @@ public final class PlaybackService extends MediaSessionService {
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 notifyListeners();
+            }
+
+            @Override
+            public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    notifyListeners();
+                }
             }
 
             @Override
@@ -300,6 +324,72 @@ public final class PlaybackService extends MediaSessionService {
         return floatingOverlay != null && floatingOverlay.isShowing();
     }
 
+    public void setRemoteUiActionHandler(@Nullable RemoteUiActionHandler handler) {
+        this.remoteUiActionHandler = handler;
+    }
+
+    public boolean isReceiverFullscreen() {
+        RemoteUiActionHandler h = this.remoteUiActionHandler;
+        return h != null && h.isReceiverFullscreen();
+    }
+
+    public boolean toggleReceiverFullscreen() {
+        RemoteUiActionHandler h = this.remoteUiActionHandler;
+        if (h == null) return false;
+        h.onRemoteToggleFullscreen();
+        notifyListeners();
+        return true;
+    }
+
+    public boolean toggleReceiverMiniPlayer() {
+        if (isFloatingMiniPlayerActive()) {
+            exitFloatingMiniPlayer(true);
+            return true;
+        }
+        RemoteUiActionHandler h = this.remoteUiActionHandler;
+        if (h != null) {
+            h.onRemoteToggleMiniPlayer();
+            return true;
+        }
+        if (currentVideo != null && Settings.canDrawOverlays(this)) {
+            return enterFloatingMiniPlayer();
+        }
+        return false;
+    }
+
+    public boolean isCarReceiverActive() {
+        return carReceiverServer != null && carReceiverServer.isRunning();
+    }
+
+    public int getCarReceiverPort() {
+        return carReceiverServer != null ? carReceiverServer.getPort() : -1;
+    }
+
+    public int startCarReceiver() {
+        if (carReceiverServer != null && carReceiverServer.isRunning()) {
+            return carReceiverServer.getPort();
+        }
+        try {
+            CarReceiverServer server = new CarReceiverServer(this);
+            int port = server.start();
+            carReceiverServer = server;
+            notifyListeners();
+            return port;
+        } catch (Throwable e) {
+            Log.w(TAG, "Unable to start CarReceiverServer", e);
+            carReceiverServer = null;
+            return -1;
+        }
+    }
+
+    public void stopCarReceiver() {
+        if (carReceiverServer != null) {
+            carReceiverServer.stop();
+            carReceiverServer = null;
+            notifyListeners();
+        }
+    }
+
     public float getPlaybackSpeed() {
         return playbackSpeed;
     }
@@ -352,6 +442,7 @@ public final class PlaybackService extends MediaSessionService {
     public void skipToNext() {
         if (!queue.isEmpty()) {
             VideoItem next = queue.remove(0);
+            persistQueue();
             loadAndPlay(next.url);
         } else if (currentVideo != null && !currentVideo.relatedVideos.isEmpty()) {
             loadAndPlay(currentVideo.relatedVideos.get(0).url);
@@ -375,21 +466,30 @@ public final class PlaybackService extends MediaSessionService {
         return Collections.unmodifiableList(new ArrayList<>(queue));
     }
 
+    private void persistQueue() {
+        if (queueStore != null) {
+            queueStore.saveAll(queue);
+        }
+    }
+
     public void enqueue(@NonNull VideoItem item) {
         if (!queue.contains(item)) {
             queue.add(item);
+            persistQueue();
             notifyListeners();
         }
     }
 
     public void removeFromQueue(@NonNull VideoItem item) {
         if (queue.remove(item)) {
+            persistQueue();
             notifyListeners();
         }
     }
 
     public void clearQueue() {
         queue.clear();
+        persistQueue();
         notifyListeners();
     }
 
@@ -402,24 +502,54 @@ public final class PlaybackService extends MediaSessionService {
                 queue.add(item);
             }
         }
+        persistQueue();
         loadAndPlay(items.get(0).url);
     }
 
     public void loadAndPlay(@NonNull String url) {
+        loadAndPlayWithState(url, 0L, true, null, null, null);
+    }
+
+    public void loadAndPlayWithState(
+            @NonNull String url,
+            long startPositionMs,
+            boolean playWhenReady,
+            @Nullable Boolean audioOnlyOverride,
+            @Nullable Boolean repeatOneOverride,
+            @Nullable Float speedOverride) {
+        if (audioOnlyOverride != null) {
+            audioOnly = audioOnlyOverride;
+            applyTrackPreferences(!audioOnly, audioOnly);
+        }
+        if (repeatOneOverride != null) {
+            repeatOne = repeatOneOverride;
+            if (player != null) {
+                player.setRepeatMode(repeatOne ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+            }
+        }
+        if (speedOverride != null) {
+            float clampedSpeed = Math.max(0.5f, Math.min(2.0f, speedOverride));
+            playbackSpeed = clampedSpeed;
+            if (!tempFastForward && player != null) {
+                player.setPlaybackParameters(new PlaybackParameters(clampedSpeed));
+            }
+        }
+
+        final long clampedPos = Math.max(0L, startPositionMs);
         final int requestId = ++loadSerial;
         pendingUrl = url;
         loading = true;
         errorMessage = null;
         notifyListeners();
 
-        Log.i(TAG, "Extracting stream info: " + url);
+        Log.i(TAG, "Extracting stream info: " + url + " (startMs=" + clampedPos + ")");
         YouTubeRepository.loadVideo(url, new YouTubeRepository.Callback<>() {
             @Override
             public void onSuccess(@NonNull ExtractedVideo result) {
                 if (requestId != loadSerial || player == null) return;
                 loading = false;
                 pendingUrl = null;
-                playExtractedVideo(result);
+                playExtractedVideo(result, clampedPos, playWhenReady);
             }
 
             @Override
@@ -436,6 +566,13 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     public void playExtractedVideo(@NonNull ExtractedVideo video) {
+        playExtractedVideo(video, 0L, true);
+    }
+
+    public void playExtractedVideo(
+            @NonNull ExtractedVideo video,
+            long startPositionMs,
+            boolean playWhenReady) {
         if (player == null) return;
         if (skipPushPreviousOnce) {
             skipPushPreviousOnce = false;
@@ -450,7 +587,9 @@ public final class PlaybackService extends MediaSessionService {
         currentAudioTrackIndex = 0;
         errorMessage = null;
         retriedAfterError = false;
-        queue.remove(video.item);
+        if (queue.remove(video.item)) {
+            persistQueue();
+        }
         activeSubtitleUrl = null;
         activeSubtitleLabel = null;
         activeSubtitleLangTag = null;
@@ -469,7 +608,7 @@ public final class PlaybackService extends MediaSessionService {
                 + " | subtitles=" + video.subtitles.size()
                 + " | audioOnlyAvailable=" + (video.bestAudioUrl != null));
 
-        prepareCurrentSource(0L, true);
+        prepareCurrentSource(Math.max(0L, startPositionMs), playWhenReady);
         if (isFloatingMiniPlayerActive()) {
             floatingOverlay.setAudioOnlyMode(audioOnly, video.item.title);
             floatingOverlay.attachPlayer(player);
@@ -666,9 +805,27 @@ public final class PlaybackService extends MediaSessionService {
         notifyListeners();
     }
 
+    public void stopLocalPlayback() {
+        ++loadSerial;
+        loading = false;
+        pendingUrl = null;
+        errorMessage = null;
+        currentVideo = null;
+        audioOnly = false;
+        exitFloatingMiniPlayer(false);
+        if (player != null) {
+            player.stop();
+            player.clearMediaItems();
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        notifyListeners();
+    }
+
     private void playNextInQueueOrRelated() {
         if (!queue.isEmpty()) {
             VideoItem next = queue.remove(0);
+            persistQueue();
             loadAndPlay(next.url);
         } else if (autoPlayNext && currentVideo != null && !currentVideo.relatedVideos.isEmpty()) {
             loadAndPlay(currentVideo.relatedVideos.get(0).url);
@@ -869,6 +1026,7 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        stopCarReceiver();
         activeInstance = null;
         if (floatingOverlay != null) {
             floatingOverlay.hide();

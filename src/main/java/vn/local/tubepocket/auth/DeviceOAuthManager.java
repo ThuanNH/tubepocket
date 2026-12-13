@@ -24,7 +24,8 @@ import vn.local.tubepocket.extractor.OkHttpDownloader;
 public final class DeviceOAuthManager {
     private static final String DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code";
     private static final String TOKEN_URL = "https://oauth2.googleapis.com/token";
-    private static final String SCOPE_YOUTUBE_READONLY = "https://www.googleapis.com/auth/youtube.readonly";
+    private static final String SCOPE_YOUTUBE_READONLY =
+            "https://www.googleapis.com/auth/youtube.readonly email";
     private static final String GRANT_DEVICE_CODE = "urn:ietf:params:oauth:grant-type:device_code";
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();

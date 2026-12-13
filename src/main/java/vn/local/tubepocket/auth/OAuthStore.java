@@ -25,6 +25,7 @@ public final class OAuthStore {
     private static final String KEY_COOKIE_HEADER = "cookie_header";
     private static final String KEY_SAPISID = "sapisid";
     private static final String KEY_ACCOUNT_NAME = "account_name";
+    private static final String KEY_ACCOUNT_EMAIL = "account_email";
     private static final String KEY_LIKES_PLAYLIST_ID = "likes_playlist_id";
 
     private static final long SAFETY_MARGIN_MS = 60_000L;
@@ -81,15 +82,27 @@ public final class OAuthStore {
                 .remove(KEY_ACCESS_TOKEN)
                 .remove(KEY_REFRESH_TOKEN)
                 .remove(KEY_EXPIRES_AT_MS)
+                .remove(KEY_ACCOUNT_NAME)
+                .remove(KEY_ACCOUNT_EMAIL)
                 .apply();
     }
 
     public synchronized void saveAccountProfile(
             @Nullable String accountName,
             @Nullable String likesPlaylistId) {
+        saveAccountProfile(accountName, null, likesPlaylistId);
+    }
+
+    public synchronized void saveAccountProfile(
+            @Nullable String accountName,
+            @Nullable String accountEmail,
+            @Nullable String likesPlaylistId) {
         SharedPreferences.Editor editor = prefs.edit();
         if (accountName != null && !accountName.isEmpty()) {
             editor.putString(KEY_ACCOUNT_NAME, accountName);
+        }
+        if (accountEmail != null && !accountEmail.isEmpty()) {
+            editor.putString(KEY_ACCOUNT_EMAIL, accountEmail);
         }
         if (likesPlaylistId != null && !likesPlaylistId.isEmpty()) {
             editor.putString(KEY_LIKES_PLAYLIST_ID, likesPlaylistId);
@@ -106,6 +119,7 @@ public final class OAuthStore {
                 .remove(KEY_COOKIE_HEADER)
                 .remove(KEY_SAPISID)
                 .remove(KEY_ACCOUNT_NAME)
+                .remove(KEY_ACCOUNT_EMAIL)
                 .remove(KEY_LIKES_PLAYLIST_ID)
                 .apply();
     }
@@ -184,6 +198,11 @@ public final class OAuthStore {
     @Nullable
     public synchronized String getAccountName() {
         return prefs.getString(KEY_ACCOUNT_NAME, null);
+    }
+
+    @Nullable
+    public synchronized String getAccountEmail() {
+        return prefs.getString(KEY_ACCOUNT_EMAIL, null);
     }
 
     @Nullable

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -31,19 +32,10 @@ public final class HistoryStore {
         try {
             JSONArray array = new JSONArray(raw);
             for (int i = 0; i < array.length(); i++) {
-                JSONObject obj = array.optJSONObject(i);
-                if (obj == null) continue;
-                String url = obj.optString("url", "");
-                if (url.isEmpty()) continue;
-                list.add(new VideoItem(
-                        url,
-                        obj.optString("title", "YouTube video"),
-                        obj.optString("uploader", ""),
-                        obj.has("thumbnailUrl") && !obj.isNull("thumbnailUrl")
-                                ? obj.optString("thumbnailUrl") : null,
-                        obj.optLong("durationSeconds", 0L),
-                        obj.has("uploadDateText") && !obj.isNull("uploadDateText")
-                                ? obj.optString("uploadDateText") : null));
+                VideoItem item = videoFromJson(array.optJSONObject(i));
+                if (item != null) {
+                    list.add(item);
+                }
             }
         } catch (JSONException ignored) {
         }
@@ -74,20 +66,41 @@ public final class HistoryStore {
     private void save(@NonNull List<VideoItem> items) {
         JSONArray array = new JSONArray();
         for (VideoItem item : items) {
-            JSONObject obj = new JSONObject();
-            try {
-                obj.put("url", item.url);
-                obj.put("title", item.title);
-                obj.put("uploader", item.uploader);
-                obj.put("thumbnailUrl", item.thumbnailUrl);
-                obj.put("durationSeconds", item.durationSeconds);
-                if (item.uploadDateText != null) {
-                    obj.put("uploadDateText", item.uploadDateText);
-                }
-                array.put(obj);
-            } catch (JSONException ignored) {
-            }
+            array.put(videoToJson(item));
         }
         prefs.edit().putString(KEY_ITEMS, array.toString()).apply();
+    }
+
+    @NonNull
+    static JSONObject videoToJson(@NonNull VideoItem item) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("url", item.url);
+            obj.put("title", item.title);
+            obj.put("uploader", item.uploader);
+            obj.put("thumbnailUrl", item.thumbnailUrl);
+            obj.put("durationSeconds", item.durationSeconds);
+            if (item.uploadDateText != null) {
+                obj.put("uploadDateText", item.uploadDateText);
+            }
+        } catch (JSONException ignored) {
+        }
+        return obj;
+    }
+
+    @Nullable
+    static VideoItem videoFromJson(@Nullable JSONObject obj) {
+        if (obj == null) return null;
+        String url = obj.optString("url", "");
+        if (url.isEmpty()) return null;
+        return new VideoItem(
+                url,
+                obj.optString("title", "YouTube video"),
+                obj.optString("uploader", ""),
+                obj.has("thumbnailUrl") && !obj.isNull("thumbnailUrl")
+                        ? obj.optString("thumbnailUrl") : null,
+                obj.optLong("durationSeconds", 0L),
+                obj.has("uploadDateText") && !obj.isNull("uploadDateText")
+                        ? obj.optString("uploadDateText") : null);
     }
 }

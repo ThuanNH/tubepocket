@@ -16,20 +16,29 @@ import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.DisplayMetrics;
+import android.util.Log;
 import android.util.Rational;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -45,11 +54,14 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -81,14 +93,17 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.tabs.TabLayout;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import vn.local.tubepocket.R;
@@ -98,12 +113,19 @@ import vn.local.tubepocket.auth.DeviceOAuthManager;
 import vn.local.tubepocket.auth.OAuthStore;
 import vn.local.tubepocket.auth.PkceOAuthManager;
 import vn.local.tubepocket.auth.YouTubeCookieAuth;
+import vn.local.tubepocket.data.LocalPlaylistStore;
 import vn.local.tubepocket.data.PlaylistItem;
+import vn.local.tubepocket.data.QueueStore;
 import vn.local.tubepocket.data.VideoItem;
 import vn.local.tubepocket.extractor.ExtractedVideo;
 import vn.local.tubepocket.extractor.YouTubeAccountApi;
 import vn.local.tubepocket.extractor.YouTubeRepository;
 import vn.local.tubepocket.playback.PlaybackService;
+import vn.local.tubepocket.share.ApkShareServer;
+import vn.local.tubepocket.share.CarReceiverServer;
+import vn.local.tubepocket.share.CarRemoteClient;
+import vn.local.tubepocket.share.LocalNetworkUtil;
+import vn.local.tubepocket.share.QrBitmapUtil;
 
 @OptIn(markerClass = UnstableApi.class)
 public final class MainActivity extends AppCompatActivity implements PlaybackService.StateListener {
@@ -115,6 +137,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private static final float[] SPEEDS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
     private static final String PREFS_UI = "tubepocket_ui";
     private static final String KEY_VOICE_LANG = "voice_search_lang";
+    private static final String KEY_CAR_HOST = "car_target_host";
+    private static final String KEY_CAR_PORT = "car_target_port";
+    private static final String KEY_CAR_NAME = "car_target_name";
     private static final String ACTION_PIP_REWIND = "vn.local.tubepocket.PIP_REWIND";
     private static final String ACTION_PIP_PLAY_PAUSE = "vn.local.tubepocket.PIP_PLAY_PAUSE";
     private static final String ACTION_PIP_AUDIO_ONLY = "vn.local.tubepocket.PIP_AUDIO_ONLY";
@@ -128,12 +153,48 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
     };
 
-    private View searchBarContainer;
+    private View topHeaderContainer;
+    private TextView headerInfo;
+    private View carStatusBar;
+    private TextView carStatusLabel;
+    private TextView btnCarBarPrimary;
+    private TextView btnCarBarAction;
+    private View voiceListeningBar;
+    private View voiceLevelBar;
+    private TextView voiceListeningLabel;
+    private TextView btnVoiceStop;
     private EditText searchInput;
+    private ImageButton btnVoiceSearch;
     private TextView btnVoiceLang;
     private MaterialButton btnAccount;
     private View clipboardBanner;
     private TextView clipboardLabel;
+    private View carRemotePanel;
+    private TextView remoteDeviceLabel;
+    private TextView remoteStateBadge;
+    private TextView btnRemoteDisconnect;
+    private TextView remoteTitle;
+    private TextView remoteMeta;
+    private TextView remoteQualityBadge;
+    private TextView remoteStats;
+    private TextView remoteTimePos;
+    private SeekBar remoteSeekBar;
+    private TextView remoteTimeDur;
+    private MaterialButton btnRemotePrev;
+    private MaterialButton btnRemoteBack;
+    private MaterialButton btnRemotePlayPause;
+    private MaterialButton btnRemoteFwd;
+    private MaterialButton btnRemoteNext;
+    private MaterialButton btnRemoteQuality;
+    private MaterialButton btnRemoteSpeed;
+    private MaterialButton btnRemoteDub;
+    private MaterialButton btnRemoteCc;
+    private MaterialButton btnRemoteLoop;
+    private MaterialButton btnRemoteAudio;
+    private MaterialButton btnRemoteMini;
+    private MaterialButton btnRemoteFullscreen;
+    private TextView remoteVolLabel;
+    private SeekBar remoteVolumeBar;
     private View playerSection;
     private FrameLayout playerFrame;
     private PlayerView mainPlayerView;
@@ -151,9 +212,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private View playerMetaContainer;
     private TextView videoTitle;
     private TextView videoUploader;
+    private TextView ageBadge;
     private TextView modeBadge;
     private TextView videoStats;
     private TextView playerError;
+    private MaterialButton btnHandoffToReceiver;
     private MaterialButton btnPrev;
     private MaterialButton btnNext;
     private MaterialButton btnDub;
@@ -166,10 +229,16 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private MaterialButton btnFullscreen;
     private View tabsContainer;
     private TabLayout tabs;
+    private TextView btnRefresh;
+    private TextView btnCarShare;
     private TextView btnTitleTranslate;
     private View dividerLine;
     private View playlistHeaderBar;
     private TextView playlistHeaderTitle;
+    private MaterialButton btnPlaylistDelete;
+    private View queueHeaderBar;
+    private TextView queueHeaderTitle;
+    private MaterialButton btnQueueClear;
     private View listContainer;
     private RecyclerView videoList;
     private TextView emptyState;
@@ -182,10 +251,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private final List<PlaylistItem> myPlaylists = new ArrayList<>();
     @Nullable private List<VideoItem> activePlaylistVideos;
     @Nullable private String activePlaylistTitle;
+    @Nullable private String activeLocalPlaylistId;
+    @Nullable private PlaylistItem activeRemotePlaylist;
     private String homeSourceLabel = "Home Recommendations";
     private int selectedTab = TAB_RESULTS;
     private int defaultPlayerFrameHeightPx;
     private boolean fullscreen;
+    private boolean portraitFullscreen;
     private boolean suppressAutoPip;
     private boolean inPipMode;
     private boolean pipExitPendingStop;
@@ -210,6 +282,31 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Nullable private String lastDismissedClipboardUrl;
     @Nullable private EditText activeCookieInput;
     @Nullable private PkceOAuthManager activePkceManager;
+    @Nullable private SpeechRecognizer inAppSpeechRecognizer;
+    private boolean isVoiceListening;
+    @Nullable private CarRemoteClient.StatusInfo lastRemoteStatus;
+    private long remoteDisplayPosMs;
+    private boolean isRemoteSeeking;
+    private boolean isRemoteVolSeeking;
+    private boolean isActivityResumed;
+    private boolean remotePollInFlight;
+    private boolean remoteSyncScheduled;
+    private final Runnable remotePollRunnable = this::pollRemoteStatusOnce;
+    private final Runnable remoteTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isActivityResumed || !isConnectedToCarReceiver()
+                    || lastRemoteStatus == null || !lastRemoteStatus.isPlaying || isRemoteSeeking) {
+                return;
+            }
+            long dur = lastRemoteStatus.durationMs;
+            remoteDisplayPosMs = dur > 0L
+                    ? Math.min(dur, remoteDisplayPosMs + 1000L)
+                    : remoteDisplayPosMs + 1000L;
+            updateRemoteProgressViews(remoteDisplayPosMs, dur);
+            uiHandler.postDelayed(this, 1000L);
+        }
+    };
 
     private final ActivityResultLauncher<String[]> cookieFileLauncher =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
@@ -240,11 +337,31 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 }
             });
 
+    private final ActivityResultLauncher<Intent> webSignInLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() == RESULT_OK && oAuthStore.isSignedIn()) {
+                    updateAccountButton();
+                    loadSignedInAccountAndFeeds();
+                    if (service != null && service.getPendingUrl() != null && service.getCurrentVideo() == null) {
+                        service.loadAndPlay(service.getPendingUrl());
+                    }
+                }
+            });
+
     private final ActivityResultLauncher<String> notificationPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 if (!granted) {
                     Toast.makeText(this, "Notification permission helps keep background controls visible.",
                             Toast.LENGTH_SHORT).show();
+                }
+            });
+
+    private final ActivityResultLauncher<String> audioPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (granted) {
+                    startInAppSpeechRecognizer();
+                } else {
+                    launchExternalVoiceIntent();
                 }
             });
 
@@ -281,6 +398,22 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             service = localBinder.getService();
             bound = true;
             service.addListener(MainActivity.this);
+            service.setRemoteUiActionHandler(new PlaybackService.RemoteUiActionHandler() {
+                @Override
+                public boolean isReceiverFullscreen() {
+                    return fullscreen;
+                }
+
+                @Override
+                public void onRemoteToggleFullscreen() {
+                    setFullscreen(!fullscreen);
+                }
+
+                @Override
+                public void onRemoteToggleMiniPlayer() {
+                    onMiniPlayerClicked();
+                }
+            });
             restoreForegroundVideoIfNeeded();
             if (pendingLaunchUrl != null) {
                 String url = pendingLaunchUrl;
@@ -314,6 +447,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         setupBackNavigation();
         updateAccountButton();
         updateVoiceLangButton();
+        refreshCarModeUi();
         registerPipActionReceiver();
 
         handleIntent(getIntent(), false);
@@ -356,6 +490,15 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     protected void onResume() {
         super.onResume();
         pipExitPendingStop = false;
+        isActivityResumed = true;
+        syncRemotePollingState();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        isActivityResumed = false;
+        stopRemoteSyncLoops();
     }
 
     private void restoreForegroundVideoIfNeeded() {
@@ -375,6 +518,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Override
     protected void onStop() {
         super.onStop();
+        isActivityResumed = false;
+        stopRemoteSyncLoops();
+        stopInAppSpeechRecognizer(false);
         PlaybackService activeService = service;
         boolean stopForDismiss = isFinishing() || pipExitPendingStop;
         pipExitPendingStop = false;
@@ -382,6 +528,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             mainPlayerView.setPlayer(null);
         }
         if (activeService != null) {
+            activeService.setRemoteUiActionHandler(null);
             activeService.removeListener(this);
         }
         if (bound) {
@@ -408,6 +555,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     @Override
     protected void onDestroy() {
+        isActivityResumed = false;
+        stopRemoteSyncLoops();
+        stopInAppSpeechRecognizer(false);
         if (activePkceManager != null) {
             activePkceManager.cancel();
             activePkceManager = null;
@@ -441,8 +591,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         boolean isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
         if (isLandscape && !fullscreen) {
             applyFullscreenUi(true);
-        } else if (!isLandscape && fullscreen) {
+        } else if (!isLandscape && fullscreen && !portraitFullscreen) {
             applyFullscreenUi(false);
+        }
+        if (!fullscreen) {
+            updateNonFullscreenPlayerHeight();
         }
     }
 
@@ -484,12 +637,48 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void bindViews() {
-        searchBarContainer = findViewById(R.id.search_bar_container);
+        topHeaderContainer = findViewById(R.id.top_header_container);
+        headerInfo = findViewById(R.id.header_info);
+        carStatusBar = findViewById(R.id.car_status_bar);
+        carStatusLabel = findViewById(R.id.car_status_label);
+        btnCarBarPrimary = findViewById(R.id.btn_car_bar_primary);
+        btnCarBarAction = findViewById(R.id.btn_car_bar_action);
+        voiceListeningBar = findViewById(R.id.voice_listening_bar);
+        voiceLevelBar = findViewById(R.id.voice_level_bar);
+        voiceListeningLabel = findViewById(R.id.voice_listening_label);
+        btnVoiceStop = findViewById(R.id.btn_voice_stop);
         searchInput = findViewById(R.id.search_input);
+        btnVoiceSearch = findViewById(R.id.btn_voice_search);
         btnVoiceLang = findViewById(R.id.btn_voice_lang);
         btnAccount = findViewById(R.id.btn_account);
         clipboardBanner = findViewById(R.id.clipboard_banner);
         clipboardLabel = findViewById(R.id.clipboard_label);
+        carRemotePanel = findViewById(R.id.car_remote_panel);
+        remoteDeviceLabel = findViewById(R.id.remote_device_label);
+        remoteStateBadge = findViewById(R.id.remote_state_badge);
+        btnRemoteDisconnect = findViewById(R.id.btn_remote_disconnect);
+        remoteTitle = findViewById(R.id.remote_title);
+        remoteMeta = findViewById(R.id.remote_meta);
+        remoteQualityBadge = findViewById(R.id.remote_quality_badge);
+        remoteStats = findViewById(R.id.remote_stats);
+        remoteTimePos = findViewById(R.id.remote_time_pos);
+        remoteSeekBar = findViewById(R.id.remote_seek_bar);
+        remoteTimeDur = findViewById(R.id.remote_time_dur);
+        btnRemotePrev = findViewById(R.id.btn_remote_prev);
+        btnRemoteBack = findViewById(R.id.btn_remote_back);
+        btnRemotePlayPause = findViewById(R.id.btn_remote_play_pause);
+        btnRemoteFwd = findViewById(R.id.btn_remote_fwd);
+        btnRemoteNext = findViewById(R.id.btn_remote_next);
+        btnRemoteQuality = findViewById(R.id.btn_remote_quality);
+        btnRemoteSpeed = findViewById(R.id.btn_remote_speed);
+        btnRemoteDub = findViewById(R.id.btn_remote_dub);
+        btnRemoteCc = findViewById(R.id.btn_remote_cc);
+        btnRemoteLoop = findViewById(R.id.btn_remote_loop);
+        btnRemoteAudio = findViewById(R.id.btn_remote_audio);
+        btnRemoteMini = findViewById(R.id.btn_remote_mini);
+        btnRemoteFullscreen = findViewById(R.id.btn_remote_fullscreen);
+        remoteVolLabel = findViewById(R.id.remote_vol_label);
+        remoteVolumeBar = findViewById(R.id.remote_volume_bar);
         playerSection = findViewById(R.id.player_section);
         playerFrame = findViewById(R.id.player_frame);
         mainPlayerView = findViewById(R.id.main_player_view);
@@ -507,9 +696,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         playerMetaContainer = findViewById(R.id.player_meta_container);
         videoTitle = findViewById(R.id.video_title);
         videoUploader = findViewById(R.id.video_uploader);
+        ageBadge = findViewById(R.id.age_badge);
         modeBadge = findViewById(R.id.mode_badge);
         videoStats = findViewById(R.id.video_stats);
         playerError = findViewById(R.id.player_error);
+        btnHandoffToReceiver = findViewById(R.id.btn_handoff_to_receiver);
         btnPrev = findViewById(R.id.btn_prev);
         btnNext = findViewById(R.id.btn_next);
         btnDub = findViewById(R.id.btn_dub);
@@ -522,10 +713,16 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         btnFullscreen = findViewById(R.id.btn_fullscreen);
         tabsContainer = findViewById(R.id.tabs_container);
         tabs = findViewById(R.id.tabs);
+        btnRefresh = findViewById(R.id.btn_refresh);
+        btnCarShare = findViewById(R.id.btn_car_share);
         btnTitleTranslate = findViewById(R.id.btn_title_translate);
         dividerLine = findViewById(R.id.divider_line);
         playlistHeaderBar = findViewById(R.id.playlist_header_bar);
         playlistHeaderTitle = findViewById(R.id.playlist_header_title);
+        btnPlaylistDelete = findViewById(R.id.btn_playlist_delete);
+        queueHeaderBar = findViewById(R.id.queue_header_bar);
+        queueHeaderTitle = findViewById(R.id.queue_header_title);
+        btnQueueClear = findViewById(R.id.btn_queue_clear);
         listContainer = findViewById(R.id.list_container);
         videoList = findViewById(R.id.video_list);
         emptyState = findViewById(R.id.empty_state);
@@ -577,14 +774,34 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
             @Override
             public void onActionClick(@NonNull VideoItem item) {
-                if (service == null) return;
+                if (selectedTab == TAB_PLAYLISTS && activeLocalPlaylistId != null) {
+                    if (getApplication() instanceof TubePocketApp app
+                            && app.getLocalPlaylistStore().removeVideo(activeLocalPlaylistId, item)) {
+                        activePlaylistVideos = new ArrayList<>(
+                                app.getLocalPlaylistStore().getVideos(activeLocalPlaylistId));
+                        Toast.makeText(MainActivity.this, "Removed from playlist", Toast.LENGTH_SHORT).show();
+                        refreshList();
+                    }
+                    return;
+                }
+                if (selectedTab != TAB_QUEUE && isConnectedToCarReceiver()) {
+                    CarRemoteClient.HostPort hp = getSavedCarHostPort();
+                    if (hp != null) {
+                        sendQueueToCar(hp, item);
+                        return;
+                    }
+                }
                 if (selectedTab == TAB_QUEUE) {
-                    service.removeFromQueue(item);
+                    removeQueueVideoItem(item);
                 } else {
-                    service.enqueue(item);
-                    Toast.makeText(MainActivity.this, "Added to queue", Toast.LENGTH_SHORT).show();
+                    enqueueVideoItem(item);
                 }
                 refreshList();
+            }
+
+            @Override
+            public void onItemLongClick(@NonNull VideoItem item) {
+                showVideoActionsDialog(item);
             }
         });
         playlistAdapter = new PlaylistAdapter(this::openAccountPlaylist);
@@ -594,12 +811,31 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void setupActions() {
         btnAccount.setOnClickListener(v -> showAccountDialog());
-        View voiceBtn = findViewById(R.id.btn_voice_search);
-        voiceBtn.setOnClickListener(v -> startVoiceSearch());
-        voiceBtn.setOnLongClickListener(v -> {
+        if (btnRefresh != null) {
+            btnRefresh.setOnClickListener(v -> handleRefreshAction());
+        }
+        videoTitle.setOnClickListener(v -> showPlayingTitleMenu());
+        if (btnQueueClear != null) {
+            btnQueueClear.setOnClickListener(v -> confirmClearQueue());
+        }
+        if (btnPlaylistDelete != null) {
+            btnPlaylistDelete.setOnClickListener(v -> confirmDeleteActiveLocalPlaylist());
+        }
+        playerError.setOnClickListener(v -> {
+            CharSequence txt = playerError.getText();
+            if (txt != null && txt.toString().contains("Browser Sign-In")) {
+                launchYouTubeWebSignIn();
+            }
+        });
+        btnVoiceSearch.setOnClickListener(v -> startVoiceSearch());
+        btnVoiceSearch.setOnLongClickListener(v -> {
             showVoiceLanguageDialog(true);
             return true;
         });
+        if (btnVoiceStop != null) {
+            btnVoiceStop.setOnClickListener(v -> stopInAppSpeechRecognizer(true));
+        }
+        setupRemotePanelActions();
         btnVoiceLang.setOnClickListener(v -> showVoiceLanguageDialog(false));
         findViewById(R.id.btn_search).setOnClickListener(v -> submitSearchOrUrl());
         searchInput.setOnEditorActionListener((v, actionId, event) -> {
@@ -620,6 +856,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         });
         btnDub.setOnClickListener(v -> showDubDialog());
         btnCc.setOnClickListener(v -> showSubtitleDialog());
+        btnCarShare.setOnClickListener(v -> showCarAndShareDialog());
         btnTitleTranslate.setOnClickListener(v -> showTitleTranslationDialog());
         btnLoop.setOnClickListener(v -> {
             if (service != null) service.setRepeatOne(!service.isRepeatOne());
@@ -682,10 +919,31 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         findViewById(R.id.btn_playlist_back).setOnClickListener(v -> {
             activePlaylistVideos = null;
             activePlaylistTitle = null;
+            activeLocalPlaylistId = null;
+            activeRemotePlaylist = null;
             refreshList();
         });
         findViewById(R.id.btn_playlist_play_all).setOnClickListener(v -> {
-            if (service == null || activePlaylistVideos == null || activePlaylistVideos.isEmpty()) return;
+            if (activePlaylistVideos == null || activePlaylistVideos.isEmpty()) return;
+            if (isConnectedToCarReceiver()) {
+                CarRemoteClient.HostPort hp = getSavedCarHostPort();
+                if (hp != null) {
+                    String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                            .getString(KEY_CAR_NAME, hp.host);
+                    sendPlayToCar(hp, activePlaylistVideos.get(0).url);
+                    int limit = Math.min(16, activePlaylistVideos.size());
+                    for (int i = 1; i < limit; i++) {
+                        CarRemoteClient.sendQueue(hp.host, hp.port, activePlaylistVideos.get(i),
+                                new CarRemoteClient.Callback<>() {
+                                    @Override public void onSuccess(@NonNull Boolean r) {}
+                                    @Override public void onError(@NonNull String msg) {}
+                                });
+                    }
+                    Toast.makeText(this, "Casting playlist to " + carName, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+            if (service == null) return;
             service.playPlaylist(activePlaylistVideos);
             TabLayout.Tab upNext = tabs.getTabAt(TAB_RESULTS);
             if (upNext != null) upNext.select();
@@ -710,11 +968,37 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void startVoiceSearch() {
         hideKeyboard();
+        if (isVoiceListening) {
+            stopInAppSpeechRecognizer(true);
+            return;
+        }
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED) {
+                startInAppSpeechRecognizer();
+            } else {
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
+            }
+            return;
+        }
+        launchExternalVoiceIntent();
+    }
+
+    @NonNull
+    private Intent buildVoiceRecognizerIntent(boolean webSearchModel) {
         String savedTag = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
                 .getString(KEY_VOICE_LANG, "");
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                webSearchModel
+                        ? RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH
+                        : RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L);
         if (!savedTag.isEmpty()) {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, savedTag);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, savedTag);
@@ -724,7 +1008,203 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             intent.putExtra(RecognizerIntent.EXTRA_PROMPT,
                     "Speak to search — hold mic to change language");
         }
+        return intent;
+    }
 
+    @Nullable
+    private ComponentName resolveSpeechRecognitionService() {
+        List<ResolveInfo> services = getPackageManager().queryIntentServices(
+                new Intent(RecognitionService.SERVICE_INTERFACE), 0);
+        if (services == null || services.isEmpty()) return null;
+        String[] preferredPkgs = {
+                "com.google.android.tts",
+                "com.google.android.googlequicksearchbox",
+                "com.google.android.as"
+        };
+        for (String pkg : preferredPkgs) {
+            for (ResolveInfo ri : services) {
+                if (ri.serviceInfo != null && pkg.equals(ri.serviceInfo.packageName)) {
+                    return new ComponentName(ri.serviceInfo.packageName, ri.serviceInfo.name);
+                }
+            }
+        }
+        ResolveInfo first = services.get(0);
+        if (first.serviceInfo != null) {
+            return new ComponentName(first.serviceInfo.packageName, first.serviceInfo.name);
+        }
+        return null;
+    }
+
+    private void startInAppSpeechRecognizer() {
+        stopInAppSpeechRecognizer(false);
+        Player voicePlayer = getActivePlayer();
+        boolean wasPlaying = voicePlayer != null && voicePlayer.isPlaying();
+        if (wasPlaying) {
+            voicePlayer.pause();
+            resumePlaybackAfterVoiceCancel = true;
+        } else {
+            resumePlaybackAfterVoiceCancel = false;
+        }
+
+        ComponentName recognitionSvc = resolveSpeechRecognitionService();
+        Log.d("TubePocketVoice", "Starting in-app SpeechRecognizer service=" + recognitionSvc);
+        SpeechRecognizer recognizer;
+        try {
+            recognizer = recognitionSvc != null
+                    ? SpeechRecognizer.createSpeechRecognizer(this, recognitionSvc)
+                    : SpeechRecognizer.createSpeechRecognizer(this);
+        } catch (Throwable error) {
+            Log.w("TubePocketVoice", "createSpeechRecognizer failed", error);
+            launchExternalVoiceIntent();
+            return;
+        }
+        inAppSpeechRecognizer = recognizer;
+        isVoiceListening = true;
+        if (btnVoiceSearch != null) {
+            btnVoiceSearch.setBackgroundColor(ContextCompat.getColor(this, R.color.tp_accent));
+            btnVoiceSearch.setColorFilter(0xFFFFFFFF);
+        }
+        String savedLang = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getString(KEY_VOICE_LANG, "");
+        String langTag = savedLang.isEmpty() ? "" : " (" + formatLanguageLabel(savedLang) + ")";
+        searchInput.setHint("Listening" + langTag + "… speak now");
+        if (voiceListeningBar != null) {
+            voiceListeningBar.setVisibility(View.VISIBLE);
+        }
+        if (voiceLevelBar != null) {
+            voiceLevelBar.setPivotX(0f);
+            voiceLevelBar.setScaleX(0.25f);
+        }
+        if (voiceListeningLabel != null) {
+            voiceListeningLabel.setText("Listening" + langTag + "… speak now");
+        }
+
+        final boolean[] readyForSpeech = {false};
+        recognizer.setRecognitionListener(new RecognitionListener() {
+            @Override
+            public void onReadyForSpeech(Bundle params) {
+                readyForSpeech[0] = true;
+                Log.d("TubePocketVoice", "onReadyForSpeech");
+            }
+
+            @Override
+            public void onBeginningOfSpeech() {
+                readyForSpeech[0] = true;
+            }
+
+            @Override
+            public void onRmsChanged(float rmsdB) {
+                if (!isVoiceListening || voiceLevelBar == null) return;
+                float scale = Math.max(0.2f, Math.min(1.0f, (rmsdB + 2f) / 12f));
+                voiceLevelBar.setScaleX(scale);
+            }
+
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() {}
+            @Override public void onEvent(int eventType, Bundle params) {}
+
+            @Override
+            public void onPartialResults(Bundle partialResults) {
+                if (partialResults == null || !isVoiceListening) return;
+                ArrayList<String> partial = partialResults.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION);
+                if (partial != null && !partial.isEmpty() && partial.get(0) != null) {
+                    String text = partial.get(0).trim();
+                    if (!text.isEmpty()) {
+                        if (voiceListeningLabel != null) {
+                            voiceListeningLabel.setText("“" + text + "”");
+                        }
+                        searchInput.setText(text);
+                        searchInput.setSelection(text.length());
+                    }
+                }
+            }
+
+            @Override
+            public void onResults(Bundle results) {
+                ArrayList<String> matches = results != null
+                        ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        : null;
+                Log.d("TubePocketVoice", "onResults count=" + (matches != null ? matches.size() : 0));
+                stopInAppSpeechRecognizer(false);
+                if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
+                    String spoken = matches.get(0).trim();
+                    if (!spoken.isEmpty()) {
+                        resumePlaybackAfterVoiceCancel = false;
+                        searchInput.setText(spoken);
+                        searchInput.setSelection(spoken.length());
+                        submitSearchOrUrl();
+                        return;
+                    }
+                }
+                if (resumePlaybackAfterVoiceCancel) {
+                    resumePlaybackAfterVoiceCancel = false;
+                    Player resumePlayer = getActivePlayer();
+                    if (resumePlayer != null && service != null && service.getCurrentVideo() != null) {
+                        resumePlayer.play();
+                    }
+                }
+            }
+
+            @Override
+            public void onError(int error) {
+                Log.w("TubePocketVoice", "onError code=" + error + " ready=" + readyForSpeech[0]);
+                stopInAppSpeechRecognizer(true);
+                if (!readyForSpeech[0] || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    launchExternalVoiceIntent();
+                } else if (error != SpeechRecognizer.ERROR_CLIENT
+                        && error != SpeechRecognizer.ERROR_NO_MATCH
+                        && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    Toast.makeText(MainActivity.this,
+                            "Voice search error (" + error + ")", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+
+        try {
+            recognizer.startListening(buildVoiceRecognizerIntent(true));
+        } catch (Throwable error) {
+            Log.w("TubePocketVoice", "startListening failed", error);
+            stopInAppSpeechRecognizer(false);
+            launchExternalVoiceIntent();
+        }
+    }
+
+    private void stopInAppSpeechRecognizer(boolean resumeMediaIfPaused) {
+        isVoiceListening = false;
+        if (voiceListeningBar != null) {
+            voiceListeningBar.setVisibility(View.GONE);
+        }
+        if (btnVoiceSearch != null) {
+            btnVoiceSearch.setBackgroundColor(ContextCompat.getColor(this, R.color.tp_surface_elevated));
+            btnVoiceSearch.clearColorFilter();
+        }
+        if (searchInput != null) {
+            searchInput.setHint(R.string.search_hint);
+        }
+        SpeechRecognizer recognizer = inAppSpeechRecognizer;
+        inAppSpeechRecognizer = null;
+        if (recognizer != null) {
+            try {
+                recognizer.cancel();
+            } catch (Throwable ignored) {
+            }
+            try {
+                recognizer.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (resumeMediaIfPaused && resumePlaybackAfterVoiceCancel) {
+            resumePlaybackAfterVoiceCancel = false;
+            Player resumePlayer = getActivePlayer();
+            if (resumePlayer != null && service != null && service.getCurrentVideo() != null) {
+                resumePlayer.play();
+            }
+        }
+    }
+
+    private void launchExternalVoiceIntent() {
+        Intent intent = buildVoiceRecognizerIntent(true);
         Player voicePlayer = getActivePlayer();
         boolean wasPlaying = voicePlayer != null && voicePlayer.isPlaying();
         if (wasPlaying) {
@@ -781,17 +1261,29 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             @NonNull LanguagePickCallback callback) {
         float density = getResources().getDisplayMetrics().density;
         int pad = Math.round(16 * density);
+        int textPad = Math.round(10 * density);
+        int surfaceBg = ContextCompat.getColor(this, R.color.tp_surface);
+        int inputBg = ContextCompat.getColor(this, R.color.tp_surface_elevated);
+        int primaryText = ContextCompat.getColor(this, R.color.tp_text_primary);
+        int secondaryText = ContextCompat.getColor(this, R.color.tp_text_secondary);
+
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(surfaceBg);
         container.setPadding(pad, pad / 2, pad, pad / 2);
 
         EditText filterInput = new EditText(this);
         filterInput.setHint(filterHint);
+        filterInput.setTextColor(primaryText);
+        filterInput.setHintTextColor(secondaryText);
+        filterInput.setBackgroundColor(inputBg);
+        filterInput.setPadding(textPad, textPad, textPad, textPad);
         filterInput.setSingleLine(true);
         filterInput.setInputType(InputType.TYPE_CLASS_TEXT);
         container.addView(filterInput);
 
         ListView listView = new ListView(this);
+        listView.setBackgroundColor(surfaceBg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Math.round(360 * density));
@@ -804,7 +1296,18 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         ArrayAdapter<String> listAdapter = new ArrayAdapter<>(
                 this,
                 android.R.layout.simple_list_item_1,
-                displayRows);
+                displayRows) {
+            @NonNull
+            @Override
+            public View getView(int position, @Nullable View convertView, @NonNull ViewGroup parent) {
+                View row = super.getView(position, convertView, parent);
+                TextView tv = row.findViewById(android.R.id.text1);
+                if (tv != null) {
+                    tv.setTextColor(primaryText);
+                }
+                return row;
+            }
+        };
         listView.setAdapter(listAdapter);
 
         Runnable applyFilter = () -> {
@@ -972,6 +1475,40 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void playUrl(@NonNull String url) {
         if (url.isEmpty()) return;
+        if (isConnectedToCarReceiver()) {
+            CarRemoteClient.HostPort hp = getSavedCarHostPort();
+            if (hp != null) {
+                String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                        .getString(KEY_CAR_NAME, hp.host);
+                String[] options = {
+                        "Play on Receiver (" + carName + ") & Sync",
+                        "Play on This Device Only"
+                };
+                new AlertDialog.Builder(this)
+                        .setTitle("Play Video")
+                        .setItems(options, (d, which) -> {
+                            if (which == 0) {
+                                if (service != null) {
+                                    service.stopLocalPlayback();
+                                }
+                                if (remoteStateBadge != null) {
+                                    remoteStateBadge.setText("Loading…");
+                                }
+                                sendPlayToCar(hp, url);
+                            } else {
+                                playUrlLocally(url);
+                            }
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+                return;
+            }
+        }
+        playUrlLocally(url);
+    }
+
+    private void playUrlLocally(@NonNull String url) {
+        if (url.isEmpty()) return;
         hasSearchResults = false;
         TabLayout.Tab firstTab = tabs.getTabAt(TAB_RESULTS);
         if (firstTab != null) {
@@ -982,6 +1519,57 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         } else {
             pendingLaunchUrl = url;
         }
+    }
+
+    private void handoffCurrentVideoToReceiver() {
+        CarRemoteClient.HostPort hp = getSavedCarHostPort();
+        if (!isConnectedToCarReceiver() || hp == null || service == null) return;
+        ExtractedVideo cur = service.getCurrentVideo();
+        if (cur == null) {
+            Toast.makeText(this, "No local video playing to send.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Player p = service.getPlayer();
+        long posMs = p != null ? Math.max(0L, p.getCurrentPosition()) : 0L;
+        boolean playing = p != null && p.isPlaying();
+        boolean audioOnly = service.isAudioOnly();
+        boolean repeatOne = service.isRepeatOne();
+        float speed = service.getPlaybackSpeed();
+        String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getString(KEY_CAR_NAME, hp.host);
+
+        CarRemoteClient.sendPlayWithState(
+                hp.host,
+                hp.port,
+                cur.item.url,
+                posMs,
+                playing,
+                audioOnly,
+                repeatOne,
+                speed,
+                new CarRemoteClient.Callback<>() {
+                    @Override
+                    public void onSuccess(@NonNull Boolean result) {
+                        if (service != null) {
+                            service.stopLocalPlayback();
+                        }
+                        if (remoteStateBadge != null) {
+                            remoteStateBadge.setText("Syncing…");
+                        }
+                        refreshUi();
+                        uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 400L);
+                        uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 1400L);
+                        Toast.makeText(
+                                MainActivity.this,
+                                "Sent to " + carName + " at " + formatTimeMs(posMs),
+                                Toast.LENGTH_SHORT).show();
+                    }
+
+                    @Override
+                    public void onError(@NonNull String message) {
+                        Toast.makeText(MainActivity.this, "Handoff error: " + message, Toast.LENGTH_SHORT).show();
+                    }
+                });
     }
 
     private void onMiniPlayerClicked() {
@@ -1154,6 +1742,957 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             btnTitleTranslate.setText("Title: " + titleTranslateLangCode.toUpperCase(Locale.ROOT));
             btnTitleTranslate.setTextColor(0xFFFF5252);
         }
+    }
+
+    private boolean isConnectedToCarReceiver() {
+        return (service == null || !service.isCarReceiverActive()) && getSavedCarHostPort() != null;
+    }
+
+    private void setupRemotePanelActions() {
+        if (btnHandoffToReceiver != null) {
+            btnHandoffToReceiver.setOnClickListener(v -> handoffCurrentVideoToReceiver());
+        }
+        if (btnRemoteDisconnect != null) {
+            btnRemoteDisconnect.setOnClickListener(v -> {
+                clearSavedCarTarget();
+                Toast.makeText(this, "Disconnected from Receiver", Toast.LENGTH_SHORT).show();
+            });
+        }
+        if (btnRemotePrev != null) btnRemotePrev.setOnClickListener(v -> sendRemoteCmd("prev"));
+        if (btnRemoteBack != null) btnRemoteBack.setOnClickListener(v -> sendRemoteCmd("seek_back"));
+        if (btnRemotePlayPause != null) btnRemotePlayPause.setOnClickListener(v -> sendRemoteCmd("play_pause"));
+        if (btnRemoteFwd != null) btnRemoteFwd.setOnClickListener(v -> sendRemoteCmd("seek_fwd"));
+        if (btnRemoteNext != null) btnRemoteNext.setOnClickListener(v -> sendRemoteCmd("next"));
+        if (btnRemoteQuality != null) btnRemoteQuality.setOnClickListener(this::showRemoteQualityMenu);
+        if (btnRemoteSpeed != null) btnRemoteSpeed.setOnClickListener(this::showRemoteSpeedMenu);
+        if (btnRemoteDub != null) btnRemoteDub.setOnClickListener(v -> showRemoteDubDialog());
+        if (btnRemoteCc != null) btnRemoteCc.setOnClickListener(v -> showRemoteSubtitleDialog());
+        if (btnRemoteLoop != null) btnRemoteLoop.setOnClickListener(v -> sendRemoteCmd("repeat"));
+        if (btnRemoteAudio != null) btnRemoteAudio.setOnClickListener(v -> sendRemoteCmd("audio_only"));
+        if (btnRemoteMini != null) btnRemoteMini.setOnClickListener(v -> sendRemoteCmd("mini_player"));
+        if (btnRemoteFullscreen != null) btnRemoteFullscreen.setOnClickListener(v -> sendRemoteCmd("fullscreen"));
+        if (remoteSeekBar != null) {
+            remoteSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (!fromUser || lastRemoteStatus == null || lastRemoteStatus.durationMs <= 0L) return;
+                    long previewMs = Math.round(lastRemoteStatus.durationMs * (progress / 1000.0));
+                    remoteDisplayPosMs = previewMs;
+                    remoteTimePos.setText(formatTimeMs(previewMs));
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                    isRemoteSeeking = true;
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    isRemoteSeeking = false;
+                    CarRemoteClient.HostPort hp = getSavedCarHostPort();
+                    if (hp == null || lastRemoteStatus == null || lastRemoteStatus.durationMs <= 0L) return;
+                    long targetMs = Math.round(lastRemoteStatus.durationMs * (seekBar.getProgress() / 1000.0));
+                    remoteDisplayPosMs = targetMs;
+                    CarRemoteClient.sendSeek(hp.host, hp.port, targetMs, new CarRemoteClient.Callback<>() {
+                        @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) { applyRemoteStatus(info); }
+                        @Override public void onError(@NonNull String msg) {
+                            Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            });
+        }
+        if (remoteVolumeBar != null) {
+            remoteVolumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (fromUser && remoteVolLabel != null) {
+                        int maxV = seekBar.getMax();
+                        remoteVolLabel.setText("Vol " + progress + "/" + maxV);
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                    isRemoteVolSeeking = true;
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    isRemoteVolSeeking = false;
+                    CarRemoteClient.HostPort hp = getSavedCarHostPort();
+                    if (hp == null) return;
+                    CarRemoteClient.sendVolume(hp.host, hp.port, seekBar.getProgress(), new CarRemoteClient.Callback<>() {
+                        @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) { applyRemoteStatus(info); }
+                        @Override public void onError(@NonNull String msg) {
+                            Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private void sendRemoteCmd(@NonNull String cmd) {
+        CarRemoteClient.HostPort hp = getSavedCarHostPort();
+        if (hp == null) return;
+        CarRemoteClient.sendCommand(hp.host, hp.port, cmd, new CarRemoteClient.Callback<>() {
+            @Override
+            public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) {
+                applyRemoteStatus(info);
+            }
+
+            @Override
+            public void onError(@NonNull String msg) {
+                Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void syncRemotePollingState() {
+        if (!isActivityResumed || !isConnectedToCarReceiver()) {
+            stopRemoteSyncLoops();
+            return;
+        }
+        if (remoteSyncScheduled) {
+            return;
+        }
+        remoteSyncScheduled = true;
+        uiHandler.removeCallbacks(remotePollRunnable);
+        uiHandler.removeCallbacks(remoteTickRunnable);
+        uiHandler.post(remotePollRunnable);
+        if (lastRemoteStatus != null && lastRemoteStatus.isPlaying) {
+            uiHandler.postDelayed(remoteTickRunnable, 1000L);
+        }
+    }
+
+    private void stopRemoteSyncLoops() {
+        remoteSyncScheduled = false;
+        uiHandler.removeCallbacks(remotePollRunnable);
+        uiHandler.removeCallbacks(remoteTickRunnable);
+    }
+
+    private void pollRemoteStatusOnce() {
+        if (!isActivityResumed || !isConnectedToCarReceiver()) return;
+        if (remotePollInFlight) return;
+        CarRemoteClient.HostPort hp = getSavedCarHostPort();
+        if (hp == null) return;
+        remotePollInFlight = true;
+        CarRemoteClient.fetchStatus(hp.host, hp.port, new CarRemoteClient.Callback<>() {
+            @Override
+            public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) {
+                remotePollInFlight = false;
+                applyRemoteStatus(info);
+                if (isActivityResumed && isConnectedToCarReceiver()) {
+                    uiHandler.removeCallbacks(remotePollRunnable);
+                    uiHandler.postDelayed(remotePollRunnable, 3000L);
+                }
+            }
+
+            @Override
+            public void onError(@NonNull String message) {
+                remotePollInFlight = false;
+                if (remoteStateBadge != null && isConnectedToCarReceiver()) {
+                    remoteStateBadge.setText("Offline");
+                    remoteStateBadge.setTextColor(0xFFFF5252);
+                }
+                if (isActivityResumed && isConnectedToCarReceiver()) {
+                    uiHandler.removeCallbacks(remotePollRunnable);
+                    uiHandler.postDelayed(remotePollRunnable, 8000L);
+                }
+            }
+        });
+    }
+
+    private void applyRemoteStatus(@NonNull CarRemoteClient.StatusInfo info) {
+        lastRemoteStatus = info;
+        if (remoteDeviceLabel != null) {
+            remoteDeviceLabel.setText("Casting to " + info.device);
+        }
+        if (remoteTitle != null) {
+            remoteTitle.setText(info.playingTitle.isEmpty()
+                    ? "Idle on " + info.device + " — tap any video to play"
+                    : info.playingTitle);
+        }
+        if (remoteMeta != null) {
+            StringBuilder meta = new StringBuilder();
+            meta.append(info.playingUploader.isEmpty() ? info.device : info.playingUploader);
+            if (info.queueSize > 0) meta.append(" • Queue: ").append(info.queueSize);
+            remoteMeta.setText(meta.toString());
+        }
+        if (remoteQualityBadge != null) {
+            String badgeTxt = info.audioOnly ? "Audio Only" : info.qualityLabel;
+            if (!badgeTxt.isEmpty()) {
+                remoteQualityBadge.setText(badgeTxt);
+                remoteQualityBadge.setVisibility(View.VISIBLE);
+            } else {
+                remoteQualityBadge.setVisibility(View.GONE);
+            }
+        }
+        if (remoteStats != null) {
+            if (!info.videoStatsText.isEmpty()) {
+                remoteStats.setText(info.videoStatsText);
+                remoteStats.setVisibility(View.VISIBLE);
+            } else {
+                remoteStats.setVisibility(View.GONE);
+            }
+        }
+        if (remoteStateBadge != null) {
+            String stateTxt;
+            int badgeColor;
+            if (info.isLoading) {
+                stateTxt = "Loading…";
+                badgeColor = 0xFFFFB74D;
+            } else if (info.playbackState == Player.STATE_BUFFERING) {
+                stateTxt = "Buffering…";
+                badgeColor = 0xFFFFB74D;
+            } else if (info.isPlaying) {
+                stateTxt = "Playing";
+                badgeColor = 0xFF4ADE80;
+            } else if (!info.playingTitle.isEmpty()) {
+                stateTxt = "Paused";
+                badgeColor = ContextCompat.getColor(this, R.color.tp_text_secondary);
+            } else {
+                stateTxt = "Idle";
+                badgeColor = ContextCompat.getColor(this, R.color.tp_text_secondary);
+            }
+            remoteStateBadge.setText(stateTxt);
+            remoteStateBadge.setTextColor(badgeColor);
+        }
+        if (btnRemotePlayPause != null) {
+            btnRemotePlayPause.setText(info.isPlaying ? "Pause" : "Play");
+        }
+        if (btnRemoteQuality != null) {
+            String qTxt = info.audioOnly ? "Audio" : (!info.qualityLabel.isEmpty() ? info.qualityLabel : "HD");
+            btnRemoteQuality.setText(qTxt);
+        }
+        if (btnRemoteSpeed != null) {
+            btnRemoteSpeed.setText(formatSpeedLabel(info.speed));
+            btnRemoteSpeed.setTextColor(Math.abs(info.speed - 1.0f) < 0.01f ? 0xFFF3F4F6 : 0xFFFF5252);
+        }
+        if (btnRemoteDub != null) {
+            btnRemoteDub.setText("Dub: " + (info.dubLabel.isEmpty() ? "Orig" : info.dubLabel));
+            btnRemoteDub.setTextColor(info.dubIsOriginal ? 0xFFF3F4F6 : 0xFFFF5252);
+        }
+        if (btnRemoteCc != null) {
+            String ccTxt = info.subtitlesOn
+                    ? "CC: " + (!info.subtitleLangTag.isEmpty()
+                            ? info.subtitleLangTag.toUpperCase(Locale.ROOT) : "ON")
+                    : "CC";
+            btnRemoteCc.setText(ccTxt);
+            btnRemoteCc.setTextColor(info.subtitlesOn ? 0xFFFF5252 : 0xFFF3F4F6);
+        }
+        if (btnRemoteLoop != null) {
+            btnRemoteLoop.setText(info.repeatOne ? "Loop ✓" : "Loop");
+            btnRemoteLoop.setTextColor(info.repeatOne ? 0xFFFF5252 : 0xFFF3F4F6);
+        }
+        if (btnRemoteAudio != null) {
+            btnRemoteAudio.setText(info.audioOnly ? "Audio ON" : "Audio Only");
+            btnRemoteAudio.setTextColor(info.audioOnly ? 0xFFFF5252 : 0xFFF3F4F6);
+        }
+        if (btnRemoteMini != null) {
+            btnRemoteMini.setText(info.isMiniPlayer ? "Exit Mini" : "Mini Player");
+            btnRemoteMini.setTextColor(info.isMiniPlayer ? 0xFFFF5252 : 0xFFF3F4F6);
+        }
+        if (btnRemoteFullscreen != null) {
+            btnRemoteFullscreen.setText(info.isFullscreen ? "Exit Full" : "Fullscreen");
+            btnRemoteFullscreen.setTextColor(info.isFullscreen ? 0xFFFF5252 : 0xFFF3F4F6);
+        }
+        if (!isRemoteSeeking) {
+            remoteDisplayPosMs = info.positionMs;
+            updateRemoteProgressViews(info.positionMs, info.durationMs);
+        }
+        if (!isRemoteVolSeeking && remoteVolumeBar != null) {
+            remoteVolumeBar.setMax(Math.max(1, info.maxVolume));
+            remoteVolumeBar.setProgress(Math.min(info.maxVolume, Math.max(0, info.volume)));
+            if (remoteVolLabel != null) {
+                remoteVolLabel.setText("Vol " + info.volume + "/" + info.maxVolume);
+            }
+        }
+        uiHandler.removeCallbacks(remoteTickRunnable);
+        if (isActivityResumed && isConnectedToCarReceiver() && info.isPlaying && !isRemoteSeeking) {
+            uiHandler.postDelayed(remoteTickRunnable, 1000L);
+        }
+    }
+
+    private void showRemoteQualityMenu(@NonNull View anchor) {
+        CarRemoteClient.HostPort hp = getSavedCarHostPort();
+        if (hp == null || lastRemoteStatus == null || lastRemoteStatus.qualities.isEmpty()) {
+            Toast.makeText(this, "No receiver video qualities available yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        PopupMenu menu = new PopupMenu(this, anchor);
+        for (int i = 0; i < lastRemoteStatus.qualities.size(); i++) {
+            CarRemoteClient.OptionItem opt = lastRemoteStatus.qualities.get(i);
+            String title = (!lastRemoteStatus.audioOnly && opt.index == lastRemoteStatus.qualityIndex)
+                    ? opt.label + " ✓"
+                    : opt.label;
+            menu.getMenu().add(0, i, i, title);
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            CarRemoteClient.OptionItem chosen = lastRemoteStatus.qualities.get(item.getItemId());
+            CarRemoteClient.sendQuality(hp.host, hp.port, chosen.index, new CarRemoteClient.Callback<>() {
+                @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) { applyRemoteStatus(info); }
+                @Override public void onError(@NonNull String msg) {
+                    Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                }
+            });
+            return true;
+        });
+        menu.show();
+    }
+
+    private void showRemoteSpeedMenu(@NonNull View anchor) {
+        CarRemoteClient.HostPort hp = getSavedCarHostPort();
+        if (hp == null) return;
+        float cur = lastRemoteStatus != null ? lastRemoteStatus.speed : 1.0f;
+        PopupMenu menu = new PopupMenu(this, anchor);
+        for (int i = 0; i < SPEEDS.length; i++) {
+            String label = SPEEDS[i] + "x";
+            if (Math.abs(SPEEDS[i] - cur) < 0.01f) label += " ✓";
+            menu.getMenu().add(0, i, i, label);
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            CarRemoteClient.sendSpeed(hp.host, hp.port, SPEEDS[item.getItemId()], new CarRemoteClient.Callback<>() {
+                @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) { applyRemoteStatus(info); }
+                @Override public void onError(@NonNull String msg) {
+                    Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                }
+            });
+            return true;
+        });
+        menu.show();
+    }
+
+    private void showRemoteDubDialog() {
+        CarRemoteClient.HostPort hp = getSavedCarHostPort();
+        if (hp == null || lastRemoteStatus == null || lastRemoteStatus.dubs.size() <= 1) {
+            Toast.makeText(this, "Only original audio track is available on receiver.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<CarRemoteClient.OptionItem> tracks = lastRemoteStatus.dubs;
+        String[] labels = new String[tracks.size()];
+        for (int i = 0; i < tracks.size(); i++) {
+            CarRemoteClient.OptionItem opt = tracks.get(i);
+            labels[i] = opt.index == lastRemoteStatus.dubIndex ? opt.label + " ✓" : opt.label;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Receiver Audio / Dub")
+                .setItems(labels, (d, which) -> {
+                    CarRemoteClient.OptionItem chosen = tracks.get(which);
+                    CarRemoteClient.sendDub(hp.host, hp.port, chosen.index, new CarRemoteClient.Callback<>() {
+                        @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) { applyRemoteStatus(info); }
+                        @Override public void onError(@NonNull String msg) {
+                            Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showRemoteSubtitleDialog() {
+        CarRemoteClient.HostPort hp = getSavedCarHostPort();
+        if (hp == null || lastRemoteStatus == null) return;
+        List<CarRemoteClient.OptionItem> subs = lastRemoteStatus.subtitles;
+        if (subs.isEmpty() && !lastRemoteStatus.canAutoTranslateCc) {
+            Toast.makeText(this, "No captions available on receiver.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean ccOn = lastRemoteStatus.subtitlesOn;
+        String activeLabel = lastRemoteStatus.subtitleLabel;
+
+        List<String> labels = new ArrayList<>();
+        labels.add(ccOn ? "Off" : "Off ✓");
+        for (CarRemoteClient.OptionItem opt : subs) {
+            boolean selected = ccOn && opt.label.equals(activeLabel);
+            labels.add(selected ? opt.label + " ✓" : opt.label);
+        }
+        int translateIdx = -1;
+        if (lastRemoteStatus.canAutoTranslateCc) {
+            translateIdx = labels.size();
+            labels.add("Auto-Translate to any language…");
+        }
+        final int finalTranslateIdx = translateIdx;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Receiver Captions / Subtitles")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    if (which == 0) {
+                        CarRemoteClient.sendSubtitleOff(hp.host, hp.port, new CarRemoteClient.Callback<>() {
+                            @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) { applyRemoteStatus(info); }
+                            @Override public void onError(@NonNull String msg) {
+                                Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    } else if (which == finalTranslateIdx) {
+                        String currentCode = getSharedPreferences(PlaybackService.PREFS_UI, MODE_PRIVATE)
+                                .getString(PlaybackService.KEY_CC_LANG, "");
+                        showSearchableLanguagePicker(
+                                "Auto-Translate Receiver Captions",
+                                "Filter target language (e.g. Vietnamese, English, Japanese)…",
+                                buildAllTranslateLanguages(),
+                                currentCode,
+                                (tlang, label) -> CarRemoteClient.sendSubtitleTranslate(
+                                        hp.host, hp.port, tlang, new CarRemoteClient.Callback<>() {
+                                            @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) {
+                                                applyRemoteStatus(info);
+                                                Toast.makeText(MainActivity.this, "Receiver Captions: " + label, Toast.LENGTH_SHORT).show();
+                                            }
+                                            @Override public void onError(@NonNull String msg) {
+                                                Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                                            }
+                                        }));
+                    } else {
+                        int trackIdx = which - 1;
+                        if (trackIdx >= 0 && trackIdx < subs.size()) {
+                            CarRemoteClient.OptionItem chosen = subs.get(trackIdx);
+                            CarRemoteClient.sendSubtitleTrack(hp.host, hp.port, chosen.index, new CarRemoteClient.Callback<>() {
+                                @Override public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) { applyRemoteStatus(info); }
+                                @Override public void onError(@NonNull String msg) {
+                                    Toast.makeText(MainActivity.this, "Receiver: " + msg, Toast.LENGTH_SHORT).show();
+                                }
+                            });
+                        }
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void updateRemoteProgressViews(long posMs, long durMs) {
+        if (remoteTimePos != null) remoteTimePos.setText(formatTimeMs(posMs));
+        if (remoteTimeDur != null) remoteTimeDur.setText(formatTimeMs(durMs));
+        if (remoteSeekBar != null) {
+            int progress = durMs > 0L
+                    ? (int) Math.min(1000L, Math.max(0L, Math.round(posMs * 1000.0 / durMs)))
+                    : 0;
+            remoteSeekBar.setProgress(progress);
+        }
+    }
+
+    @NonNull
+    private static String formatTimeMs(long ms) {
+        long sec = Math.max(0L, ms / 1000L);
+        long h = sec / 3600L;
+        long m = (sec % 3600L) / 60L;
+        long s = sec % 60L;
+        if (h > 0L) {
+            return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        }
+        return String.format(Locale.US, "%d:%02d", m, s);
+    }
+
+    @NonNull
+    private static String formatSpeedLabel(float speed) {
+        if (Math.abs(speed - Math.round(speed)) < 0.01f) {
+            return Math.round(speed) + ".0x";
+        }
+        String s = String.format(Locale.US, "%.2f", speed);
+        if (s.endsWith("0")) s = s.substring(0, s.length() - 1);
+        return s + "x";
+    }
+
+    private void refreshCarModeUi() {
+        boolean isHost = service != null && service.isCarReceiverActive();
+        int hostPort = service != null ? service.getCarReceiverPort() : -1;
+        CarRemoteClient.HostPort clientTarget = isHost ? null : getSavedCarHostPort();
+        String savedCarName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getString(KEY_CAR_NAME, "");
+
+        if (btnCarShare != null) {
+            if (isHost) {
+                btnCarShare.setText("Car: Host");
+                btnCarShare.setTextColor(0xFFFF5252);
+            } else if (clientTarget != null) {
+                btnCarShare.setText("Car: Client");
+                btnCarShare.setTextColor(0xFF4ADE80);
+            } else {
+                btnCarShare.setText("Car");
+                btnCarShare.setTextColor(ContextCompat.getColor(this, R.color.tp_text_secondary));
+            }
+        }
+
+        boolean hideChrome = fullscreen || isInPictureInPictureMode();
+        boolean hasLocalVideo = service != null
+                && (service.getCurrentVideo() != null || service.isLoading());
+
+        if (btnHandoffToReceiver != null) {
+            if (!hideChrome && clientTarget != null && service != null && service.getCurrentVideo() != null) {
+                String labelName = (savedCarName != null && !savedCarName.trim().isEmpty())
+                        ? savedCarName.trim() : clientTarget.host;
+                btnHandoffToReceiver.setText("Send to " + labelName + " & Sync");
+                btnHandoffToReceiver.setVisibility(View.VISIBLE);
+            } else {
+                btnHandoffToReceiver.setVisibility(View.GONE);
+            }
+        }
+
+        if (carStatusBar != null) {
+            if (!hideChrome && isHost) {
+                String ip = LocalNetworkUtil.getBestLocalIpv4Address();
+                String url = (ip != null && hostPort > 0)
+                        ? "http://" + ip + ":" + hostPort
+                        : "port " + hostPort + " (no Wi-Fi IP)";
+                carStatusLabel.setText("Car Host ON • " + url);
+                btnCarBarPrimary.setText("QR");
+                btnCarBarPrimary.setOnClickListener(v -> showCarAndShareDialog());
+                btnCarBarAction.setText("Stop");
+                btnCarBarAction.setOnClickListener(v -> {
+                    if (service != null) {
+                        service.stopCarReceiver();
+                    }
+                    refreshCarModeUi();
+                });
+                carStatusBar.setVisibility(View.VISIBLE);
+            } else if (!hideChrome && clientTarget != null && hasLocalVideo) {
+                String labelName = (savedCarName != null && !savedCarName.trim().isEmpty())
+                        ? savedCarName.trim() : clientTarget.host;
+                carStatusLabel.setText("Receiver: " + labelName + " (Playing locally)");
+                btnCarBarPrimary.setText("Send Here");
+                btnCarBarPrimary.setOnClickListener(v -> handoffCurrentVideoToReceiver());
+                btnCarBarAction.setText("Disconnect");
+                btnCarBarAction.setOnClickListener(v -> {
+                    clearSavedCarTarget();
+                    Toast.makeText(this, "Disconnected from Receiver", Toast.LENGTH_SHORT).show();
+                });
+                carStatusBar.setVisibility(View.VISIBLE);
+            } else {
+                carStatusBar.setVisibility(View.GONE);
+            }
+        }
+
+        if (carRemotePanel != null) {
+            if (!hideChrome && clientTarget != null && !hasLocalVideo) {
+                String labelName = (savedCarName != null && !savedCarName.trim().isEmpty())
+                        ? savedCarName.trim() : clientTarget.host;
+                if (lastRemoteStatus == null && remoteDeviceLabel != null) {
+                    remoteDeviceLabel.setText("Casting to " + labelName);
+                }
+                carRemotePanel.setVisibility(View.VISIBLE);
+            } else {
+                carRemotePanel.setVisibility(View.GONE);
+            }
+        }
+
+        if (clientTarget == null) {
+            lastRemoteStatus = null;
+            stopRemoteSyncLoops();
+        } else if (isActivityResumed) {
+            syncRemotePollingState();
+        }
+    }
+
+    @Nullable
+    private CarRemoteClient.HostPort getSavedCarHostPort() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_UI, MODE_PRIVATE);
+        String host = prefs.getString(KEY_CAR_HOST, "");
+        int port = prefs.getInt(KEY_CAR_PORT, CarReceiverServer.DEFAULT_PORT);
+        if (host == null || host.trim().isEmpty()) return null;
+        return new CarRemoteClient.HostPort(host.trim(), port);
+    }
+
+    private void saveCarTarget(@NonNull String host, int port, @NonNull String name) {
+        if (service != null && service.isCarReceiverActive()) {
+            service.stopCarReceiver();
+        }
+        stopRemoteSyncLoops();
+        getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit()
+                .putString(KEY_CAR_HOST, host.trim())
+                .putInt(KEY_CAR_PORT, port)
+                .putString(KEY_CAR_NAME, name.trim())
+                .apply();
+        refreshCarModeUi();
+    }
+
+    private void clearSavedCarTarget() {
+        lastRemoteStatus = null;
+        stopRemoteSyncLoops();
+        getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit()
+                .remove(KEY_CAR_HOST)
+                .remove(KEY_CAR_PORT)
+                .remove(KEY_CAR_NAME)
+                .apply();
+        refreshCarModeUi();
+    }
+
+    private void onVideoLongClickedForCar(@NonNull VideoItem item) {
+        CarRemoteClient.HostPort saved = getSavedCarHostPort();
+        if (saved == null) {
+            showCarAndShareDialog();
+            return;
+        }
+        String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getString(KEY_CAR_NAME, saved.host);
+        String[] options = {
+                "Play on Car (" + carName + ")",
+                "Add to Car Queue",
+                "Car & Share Setup…"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(item.title)
+                .setItems(options, (d, which) -> {
+                    if (which == 0) {
+                        sendPlayToCar(saved, item.url);
+                    } else if (which == 1) {
+                        sendQueueToCar(saved, item);
+                    } else {
+                        showCarAndShareDialog();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void sendPlayToCar(@NonNull CarRemoteClient.HostPort hp, @NonNull String url) {
+        String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getString(KEY_CAR_NAME, hp.host);
+        CarRemoteClient.sendPlay(hp.host, hp.port, url, new CarRemoteClient.Callback<>() {
+            @Override
+            public void onSuccess(@NonNull Boolean result) {
+                Toast.makeText(MainActivity.this, "Playing on " + carName + "!", Toast.LENGTH_SHORT).show();
+                uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 500L);
+                uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 1500L);
+            }
+
+            @Override
+            public void onError(@NonNull String message) {
+                Toast.makeText(MainActivity.this, "Receiver error: " + message, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void sendQueueToCar(@NonNull CarRemoteClient.HostPort hp, @NonNull VideoItem item) {
+        String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getString(KEY_CAR_NAME, hp.host);
+        CarRemoteClient.sendQueue(hp.host, hp.port, item, new CarRemoteClient.Callback<>() {
+            @Override
+            public void onSuccess(@NonNull Boolean result) {
+                Toast.makeText(MainActivity.this, "Added to " + carName + " Queue!", Toast.LENGTH_SHORT).show();
+                uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 300L);
+            }
+
+            @Override
+            public void onError(@NonNull String message) {
+                Toast.makeText(MainActivity.this, "Receiver error: " + message, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void showCarAndShareDialog() {
+        int pad = (int) (14 * getResources().getDisplayMetrics().density);
+        int inputPad = (int) (10 * getResources().getDisplayMetrics().density);
+        int qrPx = (int) (195 * getResources().getDisplayMetrics().density);
+        int surfaceColor = ContextCompat.getColor(this, R.color.tp_surface);
+        int inputBgColor = ContextCompat.getColor(this, R.color.tp_surface_elevated);
+        int primaryText = ContextCompat.getColor(this, R.color.tp_text_primary);
+        int secondaryText = ContextCompat.getColor(this, R.color.tp_text_secondary);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(surfaceColor);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(surfaceColor);
+        root.setPadding(pad, pad, pad, pad);
+        scroll.addView(root);
+
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(qrPx, qrPx);
+        qrLp.gravity = Gravity.CENTER_HORIZONTAL;
+        qrLp.topMargin = pad / 2;
+
+        // Section 1: Unified 1-QR Host & Share
+        root.addView(makeSectionTitle("1. Host & Share (1 QR — Remote + Android APK)"));
+        TextView carHostDesc = makeSubLabel(
+                "Scan this 1 QR on any phone or tablet on the same Wi-Fi/Hotspot: Android browsers show an APK Download option + headless playback controls; iPhone/desktop browsers open the headless remote directly.");
+        root.addView(carHostDesc);
+
+        MaterialButton btnToggleCarHost = makeDialogButton("Start Host & Show QR", true);
+        ImageView qrCarHost = new ImageView(this);
+        qrCarHost.setLayoutParams(qrLp);
+        TextView carHostUrlView = makeSubLabel("");
+        carHostUrlView.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.addView(btnToggleCarHost);
+        root.addView(qrCarHost);
+        root.addView(carHostUrlView);
+
+        MaterialButton btnQuickShare = makeDialogButton("Quick Share / Bluetooth APK", false);
+        btnQuickShare.setOnClickListener(v -> ApkShareServer.shareApkViaSystemSheet(this));
+        root.addView(btnQuickShare);
+
+        Runnable refreshCarHostUi = () -> {
+            boolean active = service != null && service.isCarReceiverActive();
+            int carPort = service != null ? service.getCarReceiverPort() : -1;
+            String ip = LocalNetworkUtil.getBestLocalIpv4Address();
+            if (active && carPort > 0) {
+                btnToggleCarHost.setText("Stop Host");
+                String url = ip != null ? "http://" + ip + ":" + carPort + "/" : "Port " + carPort + " active (no Wi-Fi IP)";
+                carHostUrlView.setText("Scan QR or open:\n" + url);
+                carHostUrlView.setVisibility(View.VISIBLE);
+                if (ip != null) {
+                    Bitmap bmp = QrBitmapUtil.createQrBitmap(url, qrPx);
+                    if (bmp != null) {
+                        qrCarHost.setImageBitmap(bmp);
+                        qrCarHost.setVisibility(View.VISIBLE);
+                    } else {
+                        qrCarHost.setVisibility(View.GONE);
+                    }
+                } else {
+                    qrCarHost.setVisibility(View.GONE);
+                }
+            } else {
+                btnToggleCarHost.setText("Start Host & Show QR");
+                qrCarHost.setVisibility(View.GONE);
+                carHostUrlView.setVisibility(View.GONE);
+            }
+            refreshCarModeUi();
+        };
+
+        final Set<String> localIpSet = new HashSet<>(LocalNetworkUtil.getAllLocalIpv4Addresses());
+        final Set<String> seenTargets = new HashSet<>();
+        final LinearLayout discoveredBox = new LinearLayout(this);
+        discoveredBox.setOrientation(LinearLayout.VERTICAL);
+
+        btnToggleCarHost.setOnClickListener(v -> {
+            if (service == null) return;
+            if (service.isCarReceiverActive()) {
+                service.stopCarReceiver();
+            } else {
+                clearSavedCarTarget();
+                int p = service.startCarReceiver();
+                if (p <= 0) {
+                    Toast.makeText(this, "Could not start Receiver Host", Toast.LENGTH_SHORT).show();
+                } else {
+                    for (int i = discoveredBox.getChildCount() - 1; i >= 0; i--) {
+                        View child = discoveredBox.getChildAt(i);
+                        Object tag = child.getTag();
+                        if (tag instanceof String) {
+                            String key = (String) tag;
+                            for (String localIp : localIpSet) {
+                                if (key.equals(localIp + ":" + p)) {
+                                    discoveredBox.removeViewAt(i);
+                                    seenTargets.remove(key);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            refreshCarHostUi.run();
+        });
+        refreshCarHostUi.run();
+
+        // Section 2: Connect to Receiver (Scan & Cast)
+        root.addView(makeSectionTitle("2. Connect to Receiver (Scan & Cast)"));
+        MaterialButton btnScanReceivers = makeDialogButton("Scan for Receivers", false);
+        TextView scanStatusView = makeSubLabel("Scanning local Wi-Fi for TubePocket receivers…");
+        root.addView(btnScanReceivers);
+        root.addView(scanStatusView);
+        root.addView(discoveredBox);
+
+        EditText carInput = new EditText(this);
+        carInput.setHint("Receiver IP:Port (e.g. 192.168.43.120:8787)");
+        carInput.setTextColor(primaryText);
+        carInput.setHintTextColor(secondaryText);
+        carInput.setBackgroundColor(inputBgColor);
+        carInput.setPadding(inputPad, inputPad, inputPad, inputPad);
+        carInput.setSingleLine(true);
+        carInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        CarRemoteClient.HostPort savedHp = getSavedCarHostPort();
+        if (savedHp != null) {
+            carInput.setText(savedHp.host + ":" + savedHp.port);
+        }
+        root.addView(carInput);
+
+        TextView carConnStatus = makeSubLabel(savedHp != null
+                ? "Connected Receiver: " + savedHp.host + ":" + savedHp.port
+                : "Tap a discovered receiver above or enter IP:Port.");
+        root.addView(carConnStatus);
+
+        MaterialButton btnTestCar = makeDialogButton("Connect / Test", true);
+        MaterialButton btnDisconnectCar = makeDialogButton("Disconnect", false);
+        btnDisconnectCar.setVisibility(savedHp != null ? View.VISIBLE : View.GONE);
+        root.addView(btnTestCar);
+        root.addView(btnDisconnectCar);
+
+        final AlertDialog[] dialogHolder = new AlertDialog[1];
+
+        Runnable connectAndApply = () -> {
+            CarRemoteClient.HostPort hp = CarRemoteClient.parseHostPort(
+                    carInput.getText().toString(), CarReceiverServer.DEFAULT_PORT);
+            if (hp == null) {
+                Toast.makeText(this, "Enter a valid Receiver IP:Port", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            carConnStatus.setText("Connecting to " + hp.host + ":" + hp.port + "…");
+            CarRemoteClient.fetchStatus(hp.host, hp.port, new CarRemoteClient.Callback<>() {
+                @Override
+                public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) {
+                    saveCarTarget(hp.host, hp.port, info.device);
+                    applyRemoteStatus(info);
+                    btnDisconnectCar.setVisibility(View.VISIBLE);
+                    Toast.makeText(MainActivity.this, "Connected to " + info.device, Toast.LENGTH_SHORT).show();
+                    if (dialogHolder[0] != null && dialogHolder[0].isShowing()) {
+                        dialogHolder[0].dismiss();
+                    }
+                }
+
+                @Override
+                public void onError(@NonNull String message) {
+                    carConnStatus.setText("Failed: " + message);
+                }
+            });
+        };
+
+        btnTestCar.setOnClickListener(v -> connectAndApply.run());
+        btnDisconnectCar.setOnClickListener(v -> {
+            clearSavedCarTarget();
+            carInput.setText("");
+            carConnStatus.setText("Disconnected from Receiver.");
+            btnDisconnectCar.setVisibility(View.GONE);
+        });
+
+        NsdManager nsd = (NsdManager) getSystemService(Context.NSD_SERVICE);
+        NsdManager.DiscoveryListener[] discoveryHolder = new NsdManager.DiscoveryListener[1];
+
+        Runnable startReceiverScan = () -> {
+            if (nsd == null) {
+                scanStatusView.setText("Network discovery unavailable on this device.");
+                return;
+            }
+            if (discoveryHolder[0] != null) {
+                try {
+                    nsd.stopServiceDiscovery(discoveryHolder[0]);
+                } catch (Throwable ignored) {
+                }
+                discoveryHolder[0] = null;
+            }
+            discoveredBox.removeAllViews();
+            seenTargets.clear();
+            scanStatusView.setText("Scanning local Wi-Fi for TubePocket receivers…");
+            try {
+                NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+                    @Override public void onDiscoveryStarted(String regType) {}
+                    @Override public void onDiscoveryStopped(String serviceType) {}
+                    @Override public void onStartDiscoveryFailed(String serviceType, int errorCode) {
+                        runOnUiThread(() -> scanStatusView.setText("Scan failed (" + errorCode + ")"));
+                    }
+                    @Override public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
+                    @Override public void onServiceLost(NsdServiceInfo serviceInfo) {}
+                    @Override
+                    public void onServiceFound(NsdServiceInfo serviceInfo) {
+                        if (isFinishing() || isDestroyed()) return;
+                        try {
+                            nsd.resolveService(serviceInfo, new NsdManager.ResolveListener() {
+                                @Override public void onResolveFailed(NsdServiceInfo s, int err) {}
+                                @Override
+                                public void onServiceResolved(NsdServiceInfo resolved) {
+                                    if (resolved.getHost() == null) return;
+                                    String ip = resolved.getHost().getHostAddress();
+                                    int port = resolved.getPort();
+                                    if (ip == null || ip.isEmpty()) return;
+                                    int activeCarPort = (service != null && service.isCarReceiverActive())
+                                            ? service.getCarReceiverPort() : -1;
+                                    if (activeCarPort > 0 && port == activeCarPort && localIpSet.contains(ip)) return;
+                                    String key = ip + ":" + port;
+                                    String label = resolved.getServiceName() + " (" + key + ")";
+                                    runOnUiThread(() -> {
+                                        if (isFinishing() || isDestroyed()) return;
+                                        int livePort = (service != null && service.isCarReceiverActive())
+                                                ? service.getCarReceiverPort() : -1;
+                                        if (livePort > 0 && port == livePort && localIpSet.contains(ip)) return;
+                                        if (!seenTargets.add(key)) return;
+                                        scanStatusView.setText("Found " + seenTargets.size() + " receiver(s):");
+                                        MaterialButton foundBtn = makeDialogButton("Connect: " + label, false);
+                                        foundBtn.setTag(key);
+                                        foundBtn.setOnClickListener(v -> {
+                                            carInput.setText(key);
+                                            connectAndApply.run();
+                                        });
+                                        discoveredBox.addView(foundBtn);
+                                    });
+                                }
+                            });
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                };
+                discoveryHolder[0] = listener;
+                nsd.discoverServices(CarReceiverServer.NSD_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener);
+            } catch (Throwable error) {
+                scanStatusView.setText("Scan error: " + error.getMessage());
+            }
+        };
+        btnScanReceivers.setOnClickListener(v -> startReceiverScan.run());
+        startReceiverScan.run();
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Car & Share")
+                .setView(scroll)
+                .setNegativeButton("Close", null)
+                .create();
+        dialogHolder[0] = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (nsd != null && discoveryHolder[0] != null) {
+                try {
+                    nsd.stopServiceDiscovery(discoveryHolder[0]);
+                } catch (Throwable ignored) {
+                }
+            }
+            refreshCarModeUi();
+        });
+        dialog.show();
+    }
+
+    @Nullable
+    private CarRemoteClient.HostPort resolveCarInputOrSaved(@Nullable String text) {
+        CarRemoteClient.HostPort parsed = CarRemoteClient.parseHostPort(
+                text, CarReceiverServer.DEFAULT_PORT);
+        return parsed != null ? parsed : getSavedCarHostPort();
+    }
+
+    @NonNull
+    private TextView makeSectionTitle(@NonNull String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(14f);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setTextColor(ContextCompat.getColor(this, R.color.tp_text_primary));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (12 * getResources().getDisplayMetrics().density);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    @NonNull
+    private TextView makeSubLabel(@NonNull String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(12f);
+        tv.setTextColor(ContextCompat.getColor(this, R.color.tp_text_secondary));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (4 * getResources().getDisplayMetrics().density);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    @NonNull
+    private MaterialButton makeDialogButton(@NonNull String text, boolean primary) {
+        MaterialButton btn = primary
+                ? new MaterialButton(this)
+                : new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        btn.setText(text);
+        btn.setAllCaps(false);
+        if (!primary) {
+            btn.setTextColor(ContextCompat.getColor(this, R.color.tp_text_primary));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (6 * getResources().getDisplayMetrics().density);
+        btn.setLayoutParams(lp);
+        return btn;
     }
 
     private void showQualityMenu(@NonNull View anchor) {
@@ -1549,15 +3088,84 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         });
     }
 
+    private float resolveCurrentVideoAspectRatio() {
+        Player player = getActivePlayer();
+        if (player != null) {
+            VideoSize size = player.getVideoSize();
+            if (size.width > 0 && size.height > 0) {
+                float ratio = (size.width * size.pixelWidthHeightRatio) / (float) size.height;
+                if (ratio > 0.1f && ratio < 10f) {
+                    return ratio;
+                }
+            }
+        }
+        if (service != null) {
+            ExtractedVideo video = service.getCurrentVideo();
+            if (video != null && !video.videoQualities.isEmpty()) {
+                int idx = Math.min(Math.max(0, service.getCurrentQualityIndex()),
+                        video.videoQualities.size() - 1);
+                ExtractedVideo.QualityOption q = video.videoQualities.get(idx);
+                if (q.width > 0 && q.height > 0) {
+                    return (float) q.width / (float) q.height;
+                }
+            }
+        }
+        return 16f / 9f;
+    }
+
+    private int computeNonFullscreenPlayerHeightPx() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (service != null && service.isAudioOnly()) {
+            return defaultPlayerFrameHeightPx > 0
+                    ? defaultPlayerFrameHeightPx
+                    : Math.round(220f * dm.density);
+        }
+        int width = playerFrame != null ? playerFrame.getWidth() : 0;
+        if (width <= 0) {
+            View root = findViewById(R.id.main_root);
+            width = root != null ? root.getWidth() : 0;
+        }
+        if (width <= 0) {
+            width = dm.widthPixels;
+        }
+        float aspect = resolveCurrentVideoAspectRatio();
+        int idealHeight = Math.round(width / aspect);
+        int minHeight = Math.round(180f * dm.density);
+        int maxHeight = Math.max(minHeight, Math.round(dm.heightPixels * 0.56f));
+        return Math.max(minHeight, Math.min(maxHeight, idealHeight));
+    }
+
+    private void updateNonFullscreenPlayerHeight() {
+        if (fullscreen || isInPictureInPictureMode() || playerFrame == null) {
+            return;
+        }
+        int targetHeight = computeNonFullscreenPlayerHeightPx();
+        ViewGroup.LayoutParams lp = playerFrame.getLayoutParams();
+        if (lp != null && lp.height != targetHeight) {
+            lp.height = targetHeight;
+            playerFrame.setLayoutParams(lp);
+        }
+    }
+
     private void setFullscreen(boolean enable) {
-        setRequestedOrientation(enable
-                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        if (enable) {
+            boolean verticalVideo = resolveCurrentVideoAspectRatio() < 0.95f;
+            portraitFullscreen = verticalVideo;
+            setRequestedOrientation(verticalVideo
+                    ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } else {
+            portraitFullscreen = false;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
         applyFullscreenUi(enable);
     }
 
     private void applyFullscreenUi(boolean enable) {
         fullscreen = enable;
+        if (!enable) {
+            portraitFullscreen = false;
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -1579,16 +3187,21 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
 
         int nonPlayerVis = enable ? View.GONE : View.VISIBLE;
-        searchBarContainer.setVisibility(nonPlayerVis);
+        topHeaderContainer.setVisibility(nonPlayerVis);
         clipboardBanner.setVisibility(!enable && clipboardUrl != null ? View.VISIBLE : View.GONE);
         playerMetaContainer.setVisibility(nonPlayerVis);
         tabsContainer.setVisibility(nonPlayerVis);
         dividerLine.setVisibility(nonPlayerVis);
-        if (enable) playlistHeaderBar.setVisibility(View.GONE);
+        if (enable) {
+            playlistHeaderBar.setVisibility(View.GONE);
+            if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
+        }
         listContainer.setVisibility(nonPlayerVis);
 
         ViewGroup.LayoutParams frameParams = playerFrame.getLayoutParams();
-        frameParams.height = enable ? ViewGroup.LayoutParams.MATCH_PARENT : defaultPlayerFrameHeightPx;
+        frameParams.height = enable
+                ? ViewGroup.LayoutParams.MATCH_PARENT
+                : computeNonFullscreenPlayerHeightPx();
         playerFrame.setLayoutParams(frameParams);
 
         ViewGroup.LayoutParams sectionParams = playerSection.getLayoutParams();
@@ -1597,25 +3210,29 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
         mainPlayerView.setFullscreenButtonState(enable);
         btnFullscreen.setText(enable ? "Exit Full" : "Fullscreen");
+        refreshCarModeUi();
         ViewCompat.requestApplyInsets(findViewById(R.id.main_root));
     }
 
     private void updatePipLayout(boolean inPip) {
         int vis = inPip ? View.GONE : View.VISIBLE;
-        searchBarContainer.setVisibility(vis);
+        topHeaderContainer.setVisibility(vis);
         clipboardBanner.setVisibility(!inPip && clipboardUrl != null ? View.VISIBLE : View.GONE);
         playerMetaContainer.setVisibility(vis);
         tabsContainer.setVisibility(vis);
         dividerLine.setVisibility(vis);
         if (inPip) {
             playlistHeaderBar.setVisibility(View.GONE);
+            if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
             playerOverlayTopBar.setVisibility(View.GONE);
             hideGestureBadgeNow();
         }
         listContainer.setVisibility(vis);
 
         ViewGroup.LayoutParams frameParams = playerFrame.getLayoutParams();
-        frameParams.height = inPip ? ViewGroup.LayoutParams.MATCH_PARENT : defaultPlayerFrameHeightPx;
+        frameParams.height = inPip
+                ? ViewGroup.LayoutParams.MATCH_PARENT
+                : computeNonFullscreenPlayerHeightPx();
         playerFrame.setLayoutParams(frameParams);
 
         ViewGroup.LayoutParams sectionParams = playerSection.getLayoutParams();
@@ -1623,10 +3240,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         playerSection.setLayoutParams(sectionParams);
 
         mainPlayerView.setUseController(!inPip);
+        refreshCarModeUi();
         ViewCompat.requestApplyInsets(findViewById(R.id.main_root));
     }
 
     private void refreshUi() {
+        refreshTitleTranslateButton();
+        refreshCarModeUi();
         if (service == null) return;
         ExtractedVideo video = service.getCurrentVideo();
         boolean isLoading = service.isLoading();
@@ -1643,6 +3263,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
         playerSection.setVisibility(View.VISIBLE);
         playerLoading.setVisibility(isLoading ? View.VISIBLE : View.GONE);
+        if (!fullscreen && !isInPictureInPictureMode()) {
+            updateNonFullscreenPlayerHeight();
+        }
 
         if (error != null) {
             playerError.setText(error);
@@ -1696,6 +3319,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 qualityLabel = video.videoQualities.get(idx).label;
             }
             modeBadge.setText(audioOnly ? "Audio Only" : qualityLabel);
+            YouTubeRepository.VideoStats stats = YouTubeRepository.getCachedStats(video.videoId);
+            boolean isAgeRestricted = video.ageRestricted || (stats != null && stats.ageRestricted);
+            if (ageBadge != null) {
+                ageBadge.setVisibility(isAgeRestricted ? View.VISIBLE : View.GONE);
+            }
             btnQuality.setText(qualityLabel);
             btnOverlayQuality.setText(qualityLabel);
 
@@ -1712,17 +3340,30 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 btnDub.setTextColor(0xFFFF5252);
             }
         } else {
-            videoTitle.setText("Loading YouTube video…");
+            boolean hasError = error != null && !isLoading;
+            videoTitle.setText(hasError ? "Unable to play video" : "Loading YouTube video…");
             videoUploader.setText("");
             videoStats.setText("");
             videoStats.setVisibility(View.GONE);
-            modeBadge.setText("…");
+            modeBadge.setText(hasError ? "Error" : "…");
+            boolean isAgeRestricted = false;
+            String pending = service.getPendingUrl();
+            if (pending != null) {
+                String pendingId = YouTubeRepository.extractVideoId(null, pending);
+                YouTubeRepository.VideoStats stats = YouTubeRepository.getCachedStats(pendingId);
+                isAgeRestricted = stats != null && stats.ageRestricted;
+            }
+            if (!isAgeRestricted && error != null) {
+                String lowerErr = error.toLowerCase(Locale.ROOT);
+                isAgeRestricted = lowerErr.contains("age") || lowerErr.contains("18+");
+            }
+            if (ageBadge != null) {
+                ageBadge.setVisibility(isAgeRestricted ? View.VISIBLE : View.GONE);
+            }
             btnOverlayQuality.setText("HD");
             btnDub.setText("Dub: Orig");
             btnDub.setTextColor(0xFFF3F4F6);
         }
-        refreshTitleTranslateButton();
-
         boolean ccOn = service.isSubtitlesEnabled();
         String ccTag = service.getActiveSubtitleLangTag();
         String ccText = ccOn
@@ -1775,14 +3416,20 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
         if (selectedTab == TAB_PLAYLISTS && activePlaylistVideos == null) {
             playlistHeaderBar.setVisibility(View.GONE);
+            if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
             if (videoList.getAdapter() != playlistAdapter) {
                 videoList.setAdapter(playlistAdapter);
             }
-            playlistAdapter.setItems(myPlaylists);
+            List<PlaylistItem> combined = new ArrayList<>();
+            if (getApplication() instanceof TubePocketApp app) {
+                combined.addAll(app.getLocalPlaylistStore().getPlaylistSummaries());
+            }
+            combined.addAll(myPlaylists);
+            playlistAdapter.setItems(combined);
             emptyState.setText(oAuthStore.isSignedIn()
-                    ? "No playlists found on this account (or paste any YouTube playlist URL above)."
-                    : "Sign in to load your YouTube playlists & Liked Videos, or paste any public YouTube playlist URL above.");
-            emptyState.setVisibility(myPlaylists.isEmpty() ? View.VISIBLE : View.GONE);
+                    ? "No playlists yet. Tap a playing title or long-press a video to create a local playlist."
+                    : "Tap a playing title or long-press any video to create a local playlist, or sign in to load YouTube playlists.");
+            emptyState.setVisibility(combined.isEmpty() ? View.VISIBLE : View.GONE);
             return;
         }
 
@@ -1795,27 +3442,51 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         String emptyText;
 
         if (selectedTab == TAB_PLAYLISTS) {
+            if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
             playlistHeaderBar.setVisibility(View.VISIBLE);
             playlistHeaderTitle.setText(activePlaylistTitle != null ? activePlaylistTitle : "Playlist");
+            if (btnPlaylistDelete != null) {
+                btnPlaylistDelete.setVisibility(activeLocalPlaylistId != null ? View.VISIBLE : View.GONE);
+            }
+            if (activeLocalPlaylistId != null) {
+                actionLabel = "Remove";
+            }
             data = activePlaylistVideos != null ? activePlaylistVideos : List.of();
             emptyText = "This playlist has no playable videos.";
         } else {
             playlistHeaderBar.setVisibility(View.GONE);
+            if (btnPlaylistDelete != null) btnPlaylistDelete.setVisibility(View.GONE);
             if (selectedTab == TAB_HOME) {
+                if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
                 data = homeVideos;
                 emptyText = oAuthStore.isSignedIn()
                         ? "No " + homeSourceLabel + " items loaded yet."
                         : "Tap \"Sign in\" above to connect your YouTube account and load recommendations.";
             } else if (selectedTab == TAB_QUEUE) {
-                data = service != null ? service.getQueue() : List.of();
+                if (service != null) {
+                    data = service.getQueue();
+                } else if (getApplication() instanceof TubePocketApp app) {
+                    data = app.getQueueStore().getAll();
+                } else {
+                    data = List.of();
+                }
+                if (queueHeaderBar != null) {
+                    queueHeaderBar.setVisibility(data.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+                if (queueHeaderTitle != null) {
+                    queueHeaderTitle.setText("Queue (" + data.size()
+                            + (data.size() == 1 ? " video)" : " videos)"));
+                }
                 actionLabel = "Remove";
                 emptyText = "Queue is empty. Tap + Queue on any video to add it.";
             } else if (selectedTab == TAB_HISTORY) {
+                if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
                 data = getApplication() instanceof TubePocketApp app
                         ? app.getHistoryStore().getAll()
                         : List.of();
                 emptyText = "No watch history yet.";
             } else {
+                if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
                 if (hasSearchResults) {
                     data = searchResults;
                     emptyText = "No videos matched your search.";
@@ -1830,11 +3501,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
 
         adapter.setItems(data, actionLabel);
-        if (!data.isEmpty()) {
-            YouTubeAccountApi.enrichVideoMetadataBatch(oAuthStore, data, () -> {
-                if (!isDestroyed()) adapter.refreshAllStats();
-            });
-        }
         emptyState.setText(emptyText);
         emptyState.setVisibility(data.isEmpty() ? View.VISIBLE : View.GONE);
     }
@@ -1985,12 +3651,20 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private void updateAccountButton() {
         if (oAuthStore.isSignedIn()) {
             String name = oAuthStore.getAccountName();
-            if (name != null && !name.isEmpty()) {
-                btnAccount.setText(name.length() > 10 ? name.substring(0, 10) + "…" : name);
-            } else {
-                btnAccount.setText("Account");
+            String email = oAuthStore.getAccountEmail();
+            String displayName = (name != null && !name.trim().isEmpty()) ? name.trim() : "Signed in";
+            if (headerInfo != null) {
+                if (email != null && !email.trim().isEmpty()) {
+                    headerInfo.setText("TubePocket • " + displayName + " (" + email.trim() + ")");
+                } else {
+                    headerInfo.setText("TubePocket • " + displayName);
+                }
             }
+            btnAccount.setText("Account");
         } else {
+            if (headerInfo != null) {
+                headerInfo.setText("TubePocket • Guest");
+            }
             btnAccount.setText("Sign in");
         }
     }
@@ -2052,6 +3726,17 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void openAccountPlaylist(@NonNull PlaylistItem item) {
+        if (LocalPlaylistStore.isLocalId(item.id)
+                && getApplication() instanceof TubePocketApp app) {
+            activeLocalPlaylistId = item.id;
+            activeRemotePlaylist = null;
+            activePlaylistTitle = item.title;
+            activePlaylistVideos = new ArrayList<>(app.getLocalPlaylistStore().getVideos(item.id));
+            refreshList();
+            return;
+        }
+        activeLocalPlaylistId = null;
+        activeRemotePlaylist = item;
         activePlaylistTitle = item.title;
         activePlaylistVideos = new ArrayList<>();
         listLoading.setVisibility(View.VISIBLE);
@@ -2081,6 +3766,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         TabLayout.Tab plTab = tabs.getTabAt(TAB_PLAYLISTS);
         if (plTab != null) plTab.select();
         selectedTab = TAB_PLAYLISTS;
+        activeLocalPlaylistId = null;
+        activeRemotePlaylist = null;
         activePlaylistTitle = "Loading playlist…";
         activePlaylistVideos = new ArrayList<>();
         listLoading.setVisibility(View.VISIBLE);
@@ -2109,18 +3796,32 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         });
     }
 
+    private void launchYouTubeWebSignIn() {
+        webSignInLauncher.launch(new Intent(this, YouTubeWebSignInActivity.class));
+    }
+
     private void showAccountDialog() {
         if (oAuthStore.isSignedIn()) {
             String name = oAuthStore.getAccountName();
+            String email = oAuthStore.getAccountEmail();
             String display = (name != null && !name.isEmpty()) ? name : "Signed in";
-            String method = oAuthStore.getAuthMode() == OAuthStore.AuthMode.COOKIE
-                    ? "Browser Cookies" : "Google OAuth";
-            new AlertDialog.Builder(this)
+            String emailLine = (email != null && !email.trim().isEmpty())
+                    ? email.trim()
+                    : "Not available (sign in again)";
+            boolean isCookie = oAuthStore.getAuthMode() == OAuthStore.AuthMode.COOKIE;
+            String method = isCookie ? "Browser Cookies" : "Google OAuth";
+            StringBuilder msg = new StringBuilder();
+            msg.append("Account: ").append(display)
+                    .append("\nEmail: ").append(emailLine)
+                    .append("\nSign-in: ").append(method)
+                    .append("\nFeed: ").append(homeSourceLabel)
+                    .append("\nPlaylists loaded: ").append(myPlaylists.size());
+            if (!isCookie) {
+                msg.append("\n\nTip: Switch to Browser Sign-In for Home Recommendations, Watch Later, and videos requiring age confirmation.");
+            }
+            AlertDialog.Builder builder = new AlertDialog.Builder(this)
                     .setTitle("YouTube Account")
-                    .setMessage("Account: " + display
-                            + "\nSign-in: " + method
-                            + "\nFeed: " + homeSourceLabel
-                            + "\nPlaylists loaded: " + myPlaylists.size())
+                    .setMessage(msg.toString())
                     .setPositiveButton("Refresh Feeds", (d, w) -> loadSignedInAccountAndFeeds())
                     .setNegativeButton("Sign Out", (d, w) -> {
                         oAuthStore.signOut();
@@ -2131,28 +3832,32 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                         updateAccountButton();
                         refreshList();
                         Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show();
-                    })
-                    .setNeutralButton("Close", null)
-                    .show();
+                    });
+            if (!isCookie) {
+                builder.setNeutralButton("Browser Sign-In", (d, w) -> launchYouTubeWebSignIn());
+            } else {
+                builder.setNeutralButton("Close", null);
+            }
+            builder.show();
             return;
         }
 
+        AlertDialog.Builder signInDialog = new AlertDialog.Builder(this)
+                .setTitle("Sign in to YouTube")
+                .setMessage("YouTube Browser Sign-In (Recommended): Home Recommendations, Watch Later, Playlists, and videos requiring age confirmation.\n\nSign in with Google: connects Subscriptions & Playlists via Google API (no age confirmation).")
+                .setPositiveButton("YouTube Browser Sign-In", (d, w) -> launchYouTubeWebSignIn())
+                .setNeutralButton("More options", (d, w) -> showAdvancedSignInChooser());
         if (OAuthStore.hasBuiltInClient()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Sign in to YouTube")
-                    .setMessage("Sign in with your Google account to load your Playlists, Liked Videos, and Subscriptions.")
-                    .setPositiveButton("Sign in with Google", (d, w) -> startOneTapGoogleSignIn())
-                    .setNeutralButton("More options", (d, w) -> showAdvancedSignInChooser())
-                    .setNegativeButton("Cancel", null)
-                    .show();
-            return;
+            signInDialog.setNegativeButton("Sign in with Google", (d, w) -> startOneTapGoogleSignIn());
+        } else {
+            signInDialog.setNegativeButton("Cancel", null);
         }
-        showAdvancedSignInChooser();
+        signInDialog.show();
     }
 
     private void showAdvancedSignInChooser() {
         String[] options = new String[]{
-                "Browser Cookies (Home Recs & Watch Later)",
+                "Paste / Import cookies.txt",
                 "Custom OAuth (PKCE in Chrome)",
                 "TV Device OAuth (Code at google.com/device)"
         };
@@ -2620,6 +4325,357 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         clipboardUrl = null;
         clipboardBanner.setVisibility(View.GONE);
+    }
+
+    private void enqueueVideoItem(@NonNull VideoItem item) {
+        if (service != null) {
+            service.enqueue(item);
+        } else if (getApplication() instanceof TubePocketApp app) {
+            QueueStore store = app.getQueueStore();
+            List<VideoItem> current = store.getAll();
+            if (!current.contains(item)) {
+                current.add(item);
+                store.saveAll(current);
+            }
+        }
+        Toast.makeText(this, "Added to queue", Toast.LENGTH_SHORT).show();
+    }
+
+    private void removeQueueVideoItem(@NonNull VideoItem item) {
+        if (service != null) {
+            service.removeFromQueue(item);
+        } else if (getApplication() instanceof TubePocketApp app) {
+            app.getQueueStore().remove(item);
+        }
+        Toast.makeText(this, "Removed from queue", Toast.LENGTH_SHORT).show();
+    }
+
+    private boolean canReloadActiveVideo() {
+        return service != null
+                && (service.getCurrentVideo() != null || service.getPendingUrl() != null);
+    }
+
+    private void handleRefreshAction() {
+        if (selectedTab == TAB_HOME) {
+            if (oAuthStore.isSignedIn()) {
+                loadSignedInAccountAndFeeds();
+                Toast.makeText(this, "Refreshing feeds…", Toast.LENGTH_SHORT).show();
+            } else if (canReloadActiveVideo()) {
+                reloadCurrentVideo();
+            } else {
+                refreshList();
+                Toast.makeText(this, "Sign in to refresh Home feeds", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (selectedTab == TAB_PLAYLISTS) {
+            if (activeLocalPlaylistId != null && getApplication() instanceof TubePocketApp app) {
+                activePlaylistVideos = new ArrayList<>(
+                        app.getLocalPlaylistStore().getVideos(activeLocalPlaylistId));
+                refreshList();
+                Toast.makeText(this, "Refreshed playlist", Toast.LENGTH_SHORT).show();
+            } else if (activeRemotePlaylist != null) {
+                openAccountPlaylist(activeRemotePlaylist);
+                Toast.makeText(this, "Refreshing playlist…", Toast.LENGTH_SHORT).show();
+            } else if (oAuthStore.isSignedIn()) {
+                loadSignedInAccountAndFeeds();
+                Toast.makeText(this, "Refreshing playlists…", Toast.LENGTH_SHORT).show();
+            } else {
+                refreshList();
+            }
+            return;
+        }
+        if (selectedTab == TAB_RESULTS) {
+            String query = searchInput.getText() != null
+                    ? searchInput.getText().toString().trim() : "";
+            if (!query.isEmpty()) {
+                submitSearchOrUrl();
+            } else if (canReloadActiveVideo()) {
+                reloadCurrentVideo();
+            } else {
+                refreshList();
+            }
+            return;
+        }
+        if (service != null && service.getCurrentVideo() == null && service.getPendingUrl() != null) {
+            reloadCurrentVideo();
+        } else {
+            refreshUi();
+            refreshList();
+            Toast.makeText(this, "Refreshed", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void reloadCurrentVideo() {
+        if (service == null) return;
+        ExtractedVideo video = service.getCurrentVideo();
+        String url = video != null ? video.item.url : service.getPendingUrl();
+        if (url == null || url.isEmpty()) return;
+        Player p = getActivePlayer();
+        long pos = (video != null && p != null) ? Math.max(0L, p.getCurrentPosition()) : 0L;
+        boolean playWhenReady = (video == null || p == null) || p.getPlayWhenReady();
+        service.loadAndPlayWithState(url, pos, playWhenReady, null, null, null);
+        Toast.makeText(this, "Refreshing video…", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showPlayingTitleMenu() {
+        if (service == null) return;
+        ExtractedVideo video = service.getCurrentVideo();
+        String videoUrl = video != null ? video.item.url : service.getPendingUrl();
+        String videoId = (video != null && video.videoId != null && !video.videoId.isEmpty())
+                ? video.videoId
+                : (videoUrl != null ? YouTubeRepository.extractVideoId(null, videoUrl) : null);
+        if (videoId == null && videoUrl == null) return;
+
+        PopupMenu menu = new PopupMenu(this, videoTitle);
+        if (videoId != null) {
+            menu.getMenu().add(0, 1, 0, "Copy Video ID (" + videoId + ")");
+        }
+        if (videoUrl != null) {
+            menu.getMenu().add(0, 2, 1, "Copy Video URL");
+        }
+        if (video != null) {
+            menu.getMenu().add(0, 3, 2, "Add to Playlist…");
+        }
+        if (videoUrl != null) {
+            menu.getMenu().add(0, 4, 3, "Refresh Video");
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            if (id == 1 && videoId != null) {
+                copyVideoId(videoId);
+                return true;
+            }
+            if (id == 2 && videoUrl != null) {
+                copyVideoUrl(videoUrl);
+                return true;
+            }
+            if (id == 3 && video != null) {
+                showAddToPlaylistDialog(video.item);
+                return true;
+            }
+            if (id == 4) {
+                reloadCurrentVideo();
+                return true;
+            }
+            return false;
+        });
+        menu.show();
+    }
+
+    private void copyVideoId(@NonNull String videoId) {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("YouTube Video ID", videoId));
+        }
+        Toast.makeText(this, "Copied video ID: " + videoId, Toast.LENGTH_SHORT).show();
+    }
+
+    private void copyVideoUrl(@NonNull String videoUrl) {
+        lastDismissedClipboardUrl = videoUrl;
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("YouTube Video URL", videoUrl));
+        }
+        Toast.makeText(this, "Copied video URL", Toast.LENGTH_SHORT).show();
+    }
+
+    private void confirmClearQueue() {
+        List<VideoItem> current = service != null
+                ? service.getQueue()
+                : (getApplication() instanceof TubePocketApp app
+                        ? app.getQueueStore().getAll() : List.of());
+        if (current.isEmpty()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Clear Queue")
+                .setMessage("Remove all " + current.size() + " videos from the queue?")
+                .setPositiveButton("Clear All", (d, w) -> {
+                    if (service != null) {
+                        service.clearQueue();
+                    } else if (getApplication() instanceof TubePocketApp app) {
+                        app.getQueueStore().clear();
+                    }
+                    refreshList();
+                    Toast.makeText(this, "Queue cleared", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDeleteActiveLocalPlaylist() {
+        if (activeLocalPlaylistId == null || !(getApplication() instanceof TubePocketApp app)) return;
+        String title = activePlaylistTitle != null ? activePlaylistTitle : "this playlist";
+        new AlertDialog.Builder(this)
+                .setTitle("Delete Playlist")
+                .setMessage("Delete local playlist \"" + title + "\"?")
+                .setPositiveButton("Delete", (d, w) -> {
+                    app.getLocalPlaylistStore().deletePlaylist(activeLocalPlaylistId);
+                    activeLocalPlaylistId = null;
+                    activePlaylistVideos = null;
+                    activePlaylistTitle = null;
+                    refreshList();
+                    Toast.makeText(this, "Playlist deleted", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showVideoActionsDialog(@NonNull VideoItem item) {
+        String videoId = item.extractVideoId();
+        boolean inQueueTab = selectedTab == TAB_QUEUE;
+        boolean inLocalPlaylist = selectedTab == TAB_PLAYLISTS && activeLocalPlaylistId != null;
+        CarRemoteClient.HostPort savedCar = getSavedCarHostPort();
+        String carName = savedCar != null
+                ? getSharedPreferences(PREFS_UI, MODE_PRIVATE).getString(KEY_CAR_NAME, savedCar.host)
+                : null;
+
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+
+        labels.add("Add to Playlist…");
+        actions.add(() -> showAddToPlaylistDialog(item));
+
+        if (inLocalPlaylist) {
+            labels.add("Remove from Playlist");
+            actions.add(() -> {
+                if (getApplication() instanceof TubePocketApp app
+                        && app.getLocalPlaylistStore().removeVideo(activeLocalPlaylistId, item)) {
+                    activePlaylistVideos = new ArrayList<>(
+                            app.getLocalPlaylistStore().getVideos(activeLocalPlaylistId));
+                    Toast.makeText(this, "Removed from playlist", Toast.LENGTH_SHORT).show();
+                    refreshList();
+                }
+            });
+        }
+
+        if (inQueueTab) {
+            labels.add("Remove from Queue");
+            actions.add(() -> {
+                removeQueueVideoItem(item);
+                refreshList();
+            });
+        } else {
+            labels.add("Add to Queue");
+            actions.add(() -> {
+                enqueueVideoItem(item);
+                refreshList();
+            });
+        }
+
+        if (videoId != null && !videoId.isEmpty()) {
+            labels.add("Copy Video ID (" + videoId + ")");
+            actions.add(() -> copyVideoId(videoId));
+        }
+
+        labels.add("Copy Video URL");
+        actions.add(() -> copyVideoUrl(item.url));
+
+        if (savedCar != null) {
+            labels.add("Play on Car (" + carName + ")");
+            actions.add(() -> sendPlayToCar(savedCar, item.url));
+            labels.add("Add to Car Queue");
+            actions.add(() -> sendQueueToCar(savedCar, item));
+        }
+        labels.add("Car & Share Setup…");
+        actions.add(this::showCarAndShareDialog);
+
+        new AlertDialog.Builder(this)
+                .setTitle(item.title)
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showAddToPlaylistDialog(@NonNull VideoItem item) {
+        if (!(getApplication() instanceof TubePocketApp app)) return;
+        LocalPlaylistStore localStore = app.getLocalPlaylistStore();
+        List<PlaylistItem> localPlaylists = localStore.getPlaylistSummaries();
+
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+
+        labels.add("+ New Local Playlist…");
+        actions.add(() -> showCreateLocalPlaylistDialog(item));
+
+        for (PlaylistItem pl : localPlaylists) {
+            labels.add("Local: " + pl.title + " (" + pl.itemCount + ")");
+            actions.add(() -> {
+                boolean added = localStore.addVideo(pl.id, item);
+                if (pl.id.equals(activeLocalPlaylistId)) {
+                    activePlaylistVideos = new ArrayList<>(localStore.getVideos(pl.id));
+                }
+                Toast.makeText(this,
+                        added ? "Added to " + pl.title : "Already in " + pl.title,
+                        Toast.LENGTH_SHORT).show();
+                if (selectedTab == TAB_PLAYLISTS) refreshList();
+            });
+        }
+
+        String videoId = item.extractVideoId();
+        if (oAuthStore.isSignedIn()
+                && oAuthStore.getAuthMode() == OAuthStore.AuthMode.COOKIE
+                && videoId != null && !videoId.isEmpty()) {
+            for (PlaylistItem pl : myPlaylists) {
+                if ("LL".equalsIgnoreCase(pl.id) || "HL".equalsIgnoreCase(pl.id)) continue;
+                labels.add("YouTube: " + pl.title);
+                actions.add(() -> {
+                    Toast.makeText(this, "Adding to " + pl.title + "…", Toast.LENGTH_SHORT).show();
+                    YouTubeAccountApi.addVideoToCookiePlaylist(
+                            oAuthStore, pl.id, videoId, new YouTubeAccountApi.Callback<>() {
+                                @Override
+                                public void onSuccess(@NonNull Boolean result) {
+                                    Toast.makeText(MainActivity.this,
+                                            "Added to YouTube playlist: " + pl.title,
+                                            Toast.LENGTH_SHORT).show();
+                                    if (activeRemotePlaylist != null
+                                            && pl.id.equals(activeRemotePlaylist.id)) {
+                                        openAccountPlaylist(activeRemotePlaylist);
+                                    }
+                                }
+
+                                @Override
+                                public void onError(@NonNull Throwable error) {
+                                    Toast.makeText(MainActivity.this,
+                                            "Failed: " + error.getMessage(),
+                                            Toast.LENGTH_LONG).show();
+                                }
+                            });
+                });
+            }
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Add to Playlist")
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showCreateLocalPlaylistDialog(@NonNull VideoItem initialVideo) {
+        int pad = Math.round(18 * getResources().getDisplayMetrics().density);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, pad / 2);
+
+        EditText input = new EditText(this);
+        input.setHint("Playlist name");
+        input.setSingleLine(true);
+        box.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle("New Local Playlist")
+                .setView(box)
+                .setPositiveButton("Create & Add", (d, w) -> {
+                    if (!(getApplication() instanceof TubePocketApp app)) return;
+                    String title = input.getText() != null ? input.getText().toString().trim() : "";
+                    if (title.isEmpty()) title = "My Playlist";
+                    PlaylistItem created = app.getLocalPlaylistStore()
+                            .createPlaylist(title, initialVideo);
+                    Toast.makeText(this, "Added to " + created.title, Toast.LENGTH_SHORT).show();
+                    if (selectedTab == TAB_PLAYLISTS) refreshList();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void hideKeyboard() {

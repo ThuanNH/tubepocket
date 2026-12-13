@@ -25,6 +25,7 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
     public interface Listener {
         void onItemClick(@NonNull VideoItem item);
         void onActionClick(@NonNull VideoItem item);
+        default void onItemLongClick(@NonNull VideoItem item) {}
     }
 
     private static final Object PAYLOAD_STATS = new Object();
@@ -123,6 +124,10 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
                 .into(holder.thumbnail);
 
         holder.itemView.setOnClickListener(v -> listener.onItemClick(item));
+        holder.itemView.setOnLongClickListener(v -> {
+            listener.onItemLongClick(item);
+            return true;
+        });
         holder.action.setOnClickListener(v -> listener.onActionClick(item));
     }
 
@@ -164,6 +169,8 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
         parts.add(likes);
         parts.add(dislikes);
         holder.stats.setText(String.join(" • ", parts));
+        holder.ageBadge.setVisibility(
+                cached != null && cached.ageRestricted ? View.VISIBLE : View.GONE);
 
         if (videoId != null && (cached == null || !cached.dislikesChecked)) {
             YouTubeRepository.fetchVotesForList(videoId, () -> notifyVideoIdUpdated(videoId));
@@ -187,6 +194,7 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
         final TextView title;
         final TextView uploader;
         final TextView stats;
+        final TextView ageBadge;
         final MaterialButton action;
 
         Holder(@NonNull View itemView) {
@@ -196,6 +204,7 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
             title = itemView.findViewById(R.id.item_title);
             uploader = itemView.findViewById(R.id.item_uploader);
             stats = itemView.findViewById(R.id.item_stats);
+            ageBadge = itemView.findViewById(R.id.item_age_badge);
             action = itemView.findViewById(R.id.item_action);
         }
     }

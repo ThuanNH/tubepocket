@@ -129,6 +129,7 @@ public final class ExtractedVideo {
     @NonNull public final List<VideoItem> relatedVideos;
     @NonNull public final List<SubtitleOption> subtitles;
     @NonNull public final List<AudioTrackOption> audioTracks;
+    public final boolean ageRestricted;
     private volatile long likeCount;
     private volatile long dislikeCount;
     private volatile boolean votesLoaded;
@@ -148,6 +149,27 @@ public final class ExtractedVideo {
             @NonNull List<VideoItem> relatedVideos,
             @NonNull List<SubtitleOption> subtitles,
             @NonNull List<AudioTrackOption> audioTracks) {
+        this(item, videoId, uploadDateTimeText, viewCount, likeCount, dislikeCount,
+                videoQualities, bestAudioUrl, bestAudioCodec, bestAudioItagItem, hlsUrl,
+                relatedVideos, subtitles, audioTracks, false);
+    }
+
+    public ExtractedVideo(
+            @NonNull VideoItem item,
+            @Nullable String videoId,
+            @Nullable String uploadDateTimeText,
+            long viewCount,
+            long likeCount,
+            long dislikeCount,
+            @NonNull List<QualityOption> videoQualities,
+            @Nullable String bestAudioUrl,
+            @Nullable String bestAudioCodec,
+            @Nullable ItagItem bestAudioItagItem,
+            @Nullable String hlsUrl,
+            @NonNull List<VideoItem> relatedVideos,
+            @NonNull List<SubtitleOption> subtitles,
+            @NonNull List<AudioTrackOption> audioTracks,
+            boolean ageRestricted) {
         this.item = item;
         this.videoId = videoId;
         this.uploadDateTimeText = uploadDateTimeText;
@@ -163,6 +185,7 @@ public final class ExtractedVideo {
         this.relatedVideos = Collections.unmodifiableList(relatedVideos);
         this.subtitles = Collections.unmodifiableList(subtitles);
         this.audioTracks = Collections.unmodifiableList(audioTracks);
+        this.ageRestricted = ageRestricted;
     }
 
     public long getLikeCount() {
