@@ -1,0 +1,76 @@
+plugins {
+    id 'com.android.application' version '9.4.1'
+}
+
+def defaultOAuthClientId = ''
+def defaultOAuthClientSecret = ''
+def oauthClientFile = file('oauth_client.json')
+if (oauthClientFile.exists()) {
+    def parsed = new groovy.json.JsonSlurper().parse(oauthClientFile)
+    def cfg = parsed.installed ?: parsed.web ?: parsed
+    defaultOAuthClientId = (cfg?.client_id ?: '').toString().trim()
+    defaultOAuthClientSecret = (cfg?.client_secret ?: '').toString().trim()
+}
+def escapeJavaStr = { String s -> s.replace('\\', '\\\\').replace('"', '\\"') }
+
+android {
+    namespace 'vn.local.tubepocket'
+    compileSdk 36
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    defaultConfig {
+        applicationId 'vn.local.tubepocket'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+        buildConfigField 'String', 'DEFAULT_OAUTH_CLIENT_ID', "\"${escapeJavaStr(defaultOAuthClientId)}\""
+        buildConfigField 'String', 'DEFAULT_OAUTH_CLIENT_SECRET', "\"${escapeJavaStr(defaultOAuthClientSecret)}\""
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled true
+    }
+
+    packaging {
+        resources {
+            excludes += [
+                'META-INF/DEPENDENCIES',
+                'META-INF/LICENSE*',
+                'META-INF/NOTICE*',
+                'META-INF/*.kotlin_module'
+            ]
+        }
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
+
+    implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.0'
+
+    implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
+    implementation 'androidx.media3:media3-ui:1.11.1'
+    implementation 'androidx.media3:media3-session:1.11.1'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.11.1'
+
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'com.google.android.material:material:1.13.0'
+    implementation 'com.github.bumptech.glide:glide:4.16.0'
+}

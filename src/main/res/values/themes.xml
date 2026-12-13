@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TubePocket" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/tp_accent</item>
+        <item name="colorPrimaryVariant">@color/tp_accent</item>
+        <item name="colorOnPrimary">@color/tp_text_primary</item>
+        <item name="colorSecondary">@color/tp_accent</item>
+        <item name="android:windowBackground">@color/tp_bg</item>
+        <item name="android:statusBarColor">@color/tp_bg</item>
+        <item name="android:navigationBarColor">@color/tp_bg</item>
+        <item name="android:textColorPrimary">@color/tp_text_primary</item>
+        <item name="android:textColorSecondary">@color/tp_text_secondary</item>
+    </style>
+</resources>

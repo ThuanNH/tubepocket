@@ -1,0 +1,5 @@
+oauth_client.json
+build/
+.gradle/
+local.properties
+*.apk

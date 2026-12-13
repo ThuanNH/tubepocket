@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_floating_player"
+    android:padding="1.5dp">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/overlay_player_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:resize_mode="fit"
+        app:surface_type="texture_view"
+        app:use_controller="false" />
+
+    <LinearLayout
+        android:id="@+id/overlay_audio_bar"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F212161E"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingEnd="6dp">
+
+            <TextView
+                android:id="@+id/overlay_audio_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Audio Only"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/overlay_audio_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Audio Only • Screen-off OK"
+                android:textColor="#6EE7B7"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/overlay_audio_rewind"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Rewind 10s"
+            android:padding="4dp"
+            android:src="@android:drawable/ic_media_rew"
+            app:tint="#FFFFFF" />
+
+        <ImageButton
+            android:id="@+id/overlay_audio_play_pause"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Play or Pause"
+            android:padding="4dp"
+            android:src="@android:drawable/ic_media_pause"
+            app:tint="#FFFFFF" />
+
+        <ImageButton
+            android:id="@+id/overlay_audio_forward"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Forward 10s"
+            android:padding="4dp"
+            android:src="@android:drawable/ic_media_ff"
+            app:tint="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/overlay_audio_to_video"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:background="#33FF4E45"
+            android:clickable="true"
+            android:contentDescription="Back to video"
+            android:focusable="true"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="4dp"
+            android:text="Video"
+            android:textColor="#FF6B6B"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/overlay_audio_expand"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Expand"
+            android:padding="5dp"
+            android:src="@android:drawable/ic_menu_crop"
+            app:tint="#FFFFFF" />
+
+        <ImageButton
+            android:id="@+id/overlay_audio_close"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Close"
+            android:padding="5dp"
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            app:tint="#FFFFFF" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/overlay_controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#80000000"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="4dp">
+
+            <TextView
+                android:id="@+id/overlay_audio_only"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginEnd="4dp"
+                android:background="#990F1115"
+                android:clickable="true"
+                android:contentDescription="Audio only"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="7dp"
+                android:text="Audio"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/overlay_expand"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Expand"
+                android:padding="6dp"
+                android:src="@android:drawable/ic_menu_crop"
+                app:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/overlay_close"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Close"
+                android:padding="6dp"
+                android:src="@android:drawable/ic_menu_close_clear_cancel"
+                app:tint="#FFFFFF" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/overlay_rewind"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Rewind 10s"
+                android:src="@android:drawable/ic_media_rew"
+                app:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/overlay_play_pause"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:layout_marginHorizontal="8dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Play or Pause"
+                android:src="@android:drawable/ic_media_pause"
+                app:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/overlay_forward"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Forward 10s"
+                android:src="@android:drawable/ic_media_ff"
+                app:tint="#FFFFFF" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <ImageView
+        android:id="@+id/overlay_resize_handle"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="bottom|end"
+        android:contentDescription="Resize mini player"
+        android:padding="4dp"
+        android:src="@drawable/ic_resize_corner" />
+
+</FrameLayout>
