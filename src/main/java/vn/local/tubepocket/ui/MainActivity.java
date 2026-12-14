@@ -1,6 +1,7 @@
 package vn.local.tubepocket.ui;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.app.RemoteAction;
@@ -29,6 +30,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognitionService;
@@ -135,6 +137,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private static final float[] SPEEDS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
     private static final String PREFS_UI = "tubepocket_ui";
     private static final String KEY_VOICE_LANG = "voice_search_lang";
+    private static final String DEFAULT_VOICE_LANG = "vi-VN";
+    private static final String KEY_BATTERY_OPT_PROMPTED = "battery_opt_prompted";
     private static final String KEY_CAR_HOST = "car_target_host";
     private static final String KEY_CAR_PORT = "car_target_port";
     private static final String KEY_CAR_NAME = "car_target_name";
@@ -1007,9 +1011,14 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     @NonNull
+    private String getSavedVoiceLang() {
+        return getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getString(KEY_VOICE_LANG, DEFAULT_VOICE_LANG);
+    }
+
+    @NonNull
     private Intent buildVoiceRecognizerIntent(boolean webSearchModel) {
-        String savedTag = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
-                .getString(KEY_VOICE_LANG, "");
+        String savedTag = getSavedVoiceLang();
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 webSearchModel
@@ -1086,8 +1095,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             btnVoiceSearch.setBackgroundColor(ContextCompat.getColor(this, R.color.tp_accent));
             btnVoiceSearch.setColorFilter(0xFFFFFFFF);
         }
-        String savedLang = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
-                .getString(KEY_VOICE_LANG, "");
+        String savedLang = getSavedVoiceLang();
         String langTag = savedLang.isEmpty() ? "" : " (" + formatLanguageLabel(savedLang) + ")";
         searchInput.setHint("Listening" + langTag + "… speak now");
         if (voiceListeningBar != null) {
@@ -1251,8 +1259,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void showVoiceLanguageDialog(boolean startListeningAfterPick) {
         List<String[]> allLanguages = buildAllVoiceLanguages();
-        String currentTag = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
-                .getString(KEY_VOICE_LANG, "");
+        String currentTag = getSavedVoiceLang();
         showSearchableLanguagePicker(
                 "Voice Search Language",
                 "Filter language (e.g. Vietnamese, Japanese, Auto)…",
@@ -1378,8 +1385,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void updateVoiceLangButton() {
         if (btnVoiceLang == null) return;
-        String savedTag = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
-                .getString(KEY_VOICE_LANG, "");
+        String savedTag = getSavedVoiceLang();
         if (savedTag.isEmpty()) {
             btnVoiceLang.setText("Auto ▾");
             return;
@@ -1397,8 +1403,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         ordered.put("", "Auto (Device & Google Voice languages)");
 
         String[] pinned = {
-                Locale.getDefault().toLanguageTag(),
-                "vi-VN", "en-US", "zh-CN", "ja-JP", "ko-KR",
+                "vi-VN", Locale.getDefault().toLanguageTag(),
+                "en-US", "zh-CN", "ja-JP", "ko-KR",
                 "es-ES", "fr-FR", "de-DE", "th-TH", "id-ID",
                 "pt-BR", "ru-RU", "ar-SA", "hi-IN"
         };
@@ -1636,6 +1642,42 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         service.setAudioOnlyMode(next);
         refreshUi();
+        if (next) {
+            maybePromptBatteryOptimizationForAudio();
+        }
+    }
+
+    private boolean isIgnoringBatteryOptimizations() {
+        PowerManager pm = getSystemService(PowerManager.class);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    @SuppressLint("BatteryLife")
+    private void requestIgnoreBatteryOptimizations() {
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Throwable ignored) {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Throwable err) {
+                Toast.makeText(this, "Open Android Battery settings for TubePocket", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void maybePromptBatteryOptimizationForAudio() {
+        if (isIgnoringBatteryOptimizations()) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS_UI, MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_BATTERY_OPT_PROMPTED, false)) return;
+        prefs.edit().putBoolean(KEY_BATTERY_OPT_PROMPTED, true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Keep Audio Playing in Background")
+                .setMessage("Xiaomi/HyperOS battery saver may kill background audio after a few minutes. Set TubePocket to Unrestricted / No restrictions so Audio Only keeps playing.")
+                .setPositiveButton("Allow", (d, w) -> requestIgnoreBatteryOptimizations())
+                .setNegativeButton("Later", null)
+                .show();
     }
 
     @NonNull
@@ -3882,12 +3924,15 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             String emailLine = (email != null && !email.trim().isEmpty())
                     ? email.trim()
                     : "Not available (sign in again)";
+            boolean unrestricted = isIgnoringBatteryOptimizations();
             StringBuilder msg = new StringBuilder();
             msg.append("Account: ").append(display)
                     .append("\nEmail: ").append(emailLine)
                     .append("\nFeed: ").append(homeSourceLabel)
-                    .append("\nPlaylists loaded: ").append(myPlaylists.size());
-            new AlertDialog.Builder(this)
+                    .append("\nPlaylists loaded: ").append(myPlaylists.size())
+                    .append("\nBackground Audio: ").append(unrestricted
+                            ? "Unrestricted ✓" : "Battery Optimized (may kill Audio Only)");
+            AlertDialog.Builder dlg = new AlertDialog.Builder(this)
                     .setTitle("YouTube Account")
                     .setMessage(msg.toString())
                     .setPositiveButton("Refresh Feeds", (d, w) -> loadSignedInAccountAndFeeds())
@@ -3900,19 +3945,30 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                         updateAccountButton();
                         refreshList();
                         Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show();
-                    })
-                    .setNeutralButton("Close", null)
-                    .show();
+                    });
+            if (!unrestricted) {
+                dlg.setNeutralButton("Allow Background", (d, w) -> requestIgnoreBatteryOptimizations());
+            } else {
+                dlg.setNeutralButton("Close", null);
+            }
+            dlg.show();
             return;
         }
 
-        new AlertDialog.Builder(this)
+        boolean unrestricted = isIgnoringBatteryOptimizations();
+        AlertDialog.Builder guestDlg = new AlertDialog.Builder(this)
                 .setTitle("Sign in to YouTube")
-                .setMessage("Sign in with your YouTube account to load Home Recommendations, Watch Later, Playlists, and age-confirmed videos. Your session is stored locally on this device.")
+                .setMessage("Sign in with your YouTube account to load Home Recommendations, Watch Later, Playlists, and age-confirmed videos. Your session is stored locally on this device."
+                        + "\n\nBackground Audio: " + (unrestricted
+                                ? "Unrestricted ✓" : "Battery Optimized (may kill Audio Only)"))
                 .setPositiveButton("YouTube Browser Sign-In", (d, w) -> launchYouTubeWebSignIn())
-                .setNeutralButton("Import cookies.txt", (d, w) -> showCookieSignInDialog())
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null);
+        if (!unrestricted) {
+            guestDlg.setNeutralButton("Allow Background", (d, w) -> requestIgnoreBatteryOptimizations());
+        } else {
+            guestDlg.setNeutralButton("Import cookies.txt", (d, w) -> showCookieSignInDialog());
+        }
+        guestDlg.show();
     }
 
     private void showCookieSignInDialog() {

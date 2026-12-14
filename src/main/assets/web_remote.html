@@ -136,8 +136,8 @@ button.danger{color:#FF8A80;border-color:#4A2226}
       <input class="txt" id="q" placeholder="Search YouTube or paste URL..." onkeydown="if(event.key==='Enter')goSearch()">
       <button id="micBtn" onclick="toggleVoice()" title="Voice Search" style="display:none">🎤</button>
       <select id="langSel" onchange="saveLang(this.value)" style="display:none;padding:9px 8px">
-        <option value="en-US">EN</option>
         <option value="vi-VN">VI</option>
+        <option value="en-US">EN</option>
         <option value="ja-JP">JA</option>
         <option value="ko-KR">KO</option>
         <option value="zh-CN">ZH</option>
@@ -215,7 +215,7 @@ function initVoice(){
   if(!SR)return;
   document.getElementById('micBtn').style.display='inline-block';
   var ls=document.getElementById('langSel');ls.style.display='inline-block';
-  var saved=localStorage.getItem('tp_voice_lang')||'en-US';
+  var saved=localStorage.getItem('tp_voice_lang')||'vi-VN';
   if([...ls.options].some(o=>o.value===saved))ls.value=saved;
 }
 function saveLang(v){localStorage.setItem('tp_voice_lang',v);}

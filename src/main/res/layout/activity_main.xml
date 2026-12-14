@@ -139,7 +139,7 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:paddingHorizontal="8dp"
-                android:text="Auto ▾"
+                android:text="VI ▾"
                 android:textColor="@color/tp_text_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />

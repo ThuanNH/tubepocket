@@ -224,6 +224,7 @@ public final class PlaybackService extends MediaSessionService {
         mediaSession = new MediaSession.Builder(this, player)
                 .setSessionActivity(sessionActivity)
                 .build();
+        addSession(mediaSession);
 
         floatingOverlay = new FloatingPlayerOverlay(this, new FloatingPlayerOverlay.Callbacks() {
             @Override
@@ -242,6 +243,7 @@ public final class PlaybackService extends MediaSessionService {
                 if (player != null) {
                     player.pause();
                 }
+                stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelf();
             }
         });
@@ -775,6 +777,9 @@ public final class PlaybackService extends MediaSessionService {
             floatingOverlay.setAudioOnlyMode(enabled, currentVideo.item.title);
             floatingOverlay.attachPlayer(player);
         }
+        if (enabled && mediaSession != null && player != null && player.getPlayWhenReady()) {
+            onUpdateNotification(mediaSession, true);
+        }
         notifyListeners();
     }
 
@@ -812,6 +817,7 @@ public final class PlaybackService extends MediaSessionService {
             player.pause();
         }
         if (!isFloatingMiniPlayerActive() && !audioOnly) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
         }
         notifyListeners();
