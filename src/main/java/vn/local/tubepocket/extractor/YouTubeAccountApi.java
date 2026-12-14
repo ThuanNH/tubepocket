@@ -1,6 +1,5 @@
 package vn.local.tubepocket.extractor;
 
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -31,7 +30,6 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import vn.local.tubepocket.auth.DeviceOAuthManager;
 import vn.local.tubepocket.auth.OAuthStore;
 import vn.local.tubepocket.auth.YouTubeCookieAuth;
 import vn.local.tubepocket.data.PlaylistItem;
@@ -39,7 +37,6 @@ import vn.local.tubepocket.data.VideoItem;
 
 public final class YouTubeAccountApi {
     private static final String TAG = "TubePocket";
-    private static final String DATA_API = "https://www.googleapis.com/youtube/v3";
     private static final String ORIGIN_YOUTUBE = "https://www.youtube.com";
     private static final String INNERTUBE_BROWSE = ORIGIN_YOUTUBE + "/youtubei/v1/browse?prettyPrint=false";
     private static final String INNERTUBE_SEARCH = ORIGIN_YOUTUBE + "/youtubei/v1/search?prettyPrint=false";
@@ -166,13 +163,7 @@ public final class YouTubeAccountApi {
             @NonNull Callback<String> callback) {
         EXECUTOR.execute(() -> {
             try {
-                if (store.getAuthMode() == OAuthStore.AuthMode.COOKIE) {
-                    String name = fetchAccountProfileCookieSync(store);
-                    MAIN.post(() -> callback.onSuccess(name));
-                    return;
-                }
-                String token = DeviceOAuthManager.getValidAccessToken(store);
-                String name = fetchAccountProfileSync(token, store);
+                String name = fetchAccountProfileCookieSync(store);
                 MAIN.post(() -> callback.onSuccess(name));
             } catch (Throwable error) {
                 MAIN.post(() -> callback.onError(error));
@@ -185,49 +176,7 @@ public final class YouTubeAccountApi {
             @NonNull Callback<List<PlaylistItem>> callback) {
         EXECUTOR.execute(() -> {
             try {
-                if (store.getAuthMode() == OAuthStore.AuthMode.COOKIE) {
-                    List<PlaylistItem> list = fetchMyPlaylistsCookieSync(store);
-                    MAIN.post(() -> callback.onSuccess(list));
-                    return;
-                }
-                String token = DeviceOAuthManager.getValidAccessToken(store);
-                if (store.getLikesPlaylistId() == null || store.getAccountName() == null) {
-                    try {
-                        fetchAccountProfileSync(token, store);
-                    } catch (Throwable ignored) {
-                    }
-                }
-
-                List<PlaylistItem> list = new ArrayList<>();
-                String likesId = store.getLikesPlaylistId();
-                if (likesId != null && !likesId.isEmpty()) {
-                    list.add(new PlaylistItem(
-                            likesId,
-                            "Liked Videos",
-                            "Your liked videos",
-                            null,
-                            -1L));
-                }
-
-                String url = DATA_API + "/playlists?part=snippet,contentDetails&mine=true&maxResults=50";
-                JSONObject json = getJson(url, token);
-                JSONArray items = json.optJSONArray("items");
-                if (items != null) {
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject obj = items.optJSONObject(i);
-                        if (obj == null) continue;
-                        String id = obj.optString("id", "");
-                        if (id.isEmpty()) continue;
-                        JSONObject snippet = obj.optJSONObject("snippet");
-                        JSONObject details = obj.optJSONObject("contentDetails");
-                        String title = snippet != null ? snippet.optString("title", "Playlist") : "Playlist";
-                        long count = details != null ? details.optLong("itemCount", 0L) : 0L;
-                        String thumb = snippet != null
-                                ? pickBestJsonThumb(snippet.optJSONObject("thumbnails"))
-                                : null;
-                        list.add(new PlaylistItem(id, title, count + " videos", thumb, count));
-                    }
-                }
+                List<PlaylistItem> list = fetchMyPlaylistsCookieSync(store);
                 MAIN.post(() -> callback.onSuccess(list));
             } catch (Throwable error) {
                 MAIN.post(() -> callback.onError(error));
@@ -241,13 +190,7 @@ public final class YouTubeAccountApi {
             @NonNull Callback<List<VideoItem>> callback) {
         EXECUTOR.execute(() -> {
             try {
-                if (store.getAuthMode() == OAuthStore.AuthMode.COOKIE) {
-                    List<VideoItem> videos = fetchPlaylistVideosCookieSync(store, playlistId);
-                    MAIN.post(() -> callback.onSuccess(videos));
-                    return;
-                }
-                String token = DeviceOAuthManager.getValidAccessToken(store);
-                List<VideoItem> videos = fetchPlaylistItemsSync(playlistId, token, 50);
+                List<VideoItem> videos = fetchPlaylistVideosCookieSync(store, playlistId);
                 MAIN.post(() -> callback.onSuccess(videos));
             } catch (Throwable error) {
                 MAIN.post(() -> callback.onError(error));
@@ -260,105 +203,12 @@ public final class YouTubeAccountApi {
             @NonNull Callback<HomeResult> callback) {
         EXECUTOR.execute(() -> {
             try {
-                if (store.getAuthMode() == OAuthStore.AuthMode.COOKIE) {
-                    HomeResult result = fetchHomeCookieSync(store);
-                    MAIN.post(() -> callback.onSuccess(result));
-                    return;
-                }
-                String token = DeviceOAuthManager.getValidAccessToken(store);
-                List<VideoItem> innerTube = tryFetchInnerTubeHome(token);
-                if (!innerTube.isEmpty()) {
-                    HomeResult result = new HomeResult("Home Recommendations", innerTube);
-                    MAIN.post(() -> callback.onSuccess(result));
-                    return;
-                }
-
-                List<VideoItem> subsFeed = fetchSubscriptionsFeedSync(token);
-                HomeResult result = new HomeResult("Subscriptions Feed", subsFeed);
+                HomeResult result = fetchHomeCookieSync(store);
                 MAIN.post(() -> callback.onSuccess(result));
             } catch (Throwable error) {
                 MAIN.post(() -> callback.onError(error));
             }
         });
-    }
-
-    @NonNull
-    private static String fetchAccountProfileSync(@NonNull String token, @NonNull OAuthStore store)
-            throws IOException, JSONException {
-        String url = DATA_API + "/channels?part=snippet,contentDetails&mine=true";
-        JSONObject json = getJson(url, token);
-        JSONArray items = json.optJSONArray("items");
-        String title = "Signed in";
-        String likesId = null;
-        if (items != null && items.length() > 0) {
-            JSONObject ch = items.optJSONObject(0);
-            if (ch != null) {
-                JSONObject snippet = ch.optJSONObject("snippet");
-                if (snippet != null) {
-                    title = snippet.optString("title", title);
-                }
-                JSONObject contentDetails = ch.optJSONObject("contentDetails");
-                JSONObject related = contentDetails != null
-                        ? contentDetails.optJSONObject("relatedPlaylists") : null;
-                if (related != null) {
-                    likesId = related.optString("likes", null);
-                }
-            }
-        }
-        String email = fetchOAuthEmailSync(token);
-        store.saveAccountProfile(title, email, likesId);
-        return title;
-    }
-
-    @Nullable
-    private static String fetchOAuthEmailSync(@NonNull String token) {
-        try {
-            JSONObject info = getJson("https://www.googleapis.com/oauth2/v3/userinfo", token);
-            String email = info.optString("email", "").trim();
-            return !email.isEmpty() ? email : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    @NonNull
-    private static List<VideoItem> tryFetchInnerTubeHome(@NonNull String token) {
-        try {
-            JSONObject client = new JSONObject()
-                    .put("clientName", "TVHTML5")
-                    .put("clientVersion", "7.20260805.01.00")
-                    .put("hl", "en")
-                    .put("gl", "US");
-            JSONObject context = new JSONObject().put("client", client);
-            JSONObject bodyJson = new JSONObject()
-                    .put("context", context)
-                    .put("browseId", "FEwhat_to_watch");
-
-            Request req = new Request.Builder()
-                    .url(INNERTUBE_BROWSE)
-                    .header("Authorization", "Bearer " + token)
-                    .header("User-Agent", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 TV Safari/537.36")
-                    .header("Origin", "https://www.youtube.com")
-                    .post(RequestBody.create(bodyJson.toString(), JSON_MEDIA))
-                    .build();
-
-            OkHttpClient http = OkHttpDownloader.getInstance().getClient();
-            try (Response resp = http.newCall(req).execute()) {
-                if (!resp.isSuccessful()) {
-                    Log.w(TAG, "InnerTube TV browse returned HTTP " + resp.code() + ", using Subscriptions fallback");
-                    return List.of();
-                }
-                ResponseBody body = resp.body();
-                String raw = body != null ? body.string() : "{}";
-                JSONObject root = new JSONObject(raw);
-                Map<String, VideoItem> byId = new LinkedHashMap<>();
-                collectInnerTubeVideos(root, byId);
-                return new ArrayList<>(byId.values());
-            }
-        } catch (Throwable error) {
-            Log.w(TAG, "InnerTube home browse failed, using Subscriptions fallback", error);
-            return List.of();
-        }
     }
 
     static void collectInnerTubeVideos(
@@ -539,151 +389,6 @@ public final class YouTubeAccountApi {
                 publishedTime.isEmpty() ? null : publishedTime);
     }
 
-    @NonNull
-    private static List<VideoItem> fetchSubscriptionsFeedSync(@NonNull String token)
-            throws IOException, JSONException {
-        String subsUrl = DATA_API
-                + "/subscriptions?part=snippet&mine=true&maxResults=12&order=relevance";
-        JSONObject subsJson = getJson(subsUrl, token);
-        JSONArray subs = subsJson.optJSONArray("items");
-        if (subs == null || subs.length() == 0) return List.of();
-
-        final class TimedVideo {
-            final String publishedAt;
-            final VideoItem item;
-
-            TimedVideo(String publishedAt, VideoItem item) {
-                this.publishedAt = publishedAt;
-                this.item = item;
-            }
-        }
-
-        List<TimedVideo> collected = new ArrayList<>();
-        Map<String, Boolean> seen = new LinkedHashMap<>();
-
-        for (int i = 0; i < subs.length(); i++) {
-            JSONObject sub = subs.optJSONObject(i);
-            JSONObject snippet = sub != null ? sub.optJSONObject("snippet") : null;
-            JSONObject resId = snippet != null ? snippet.optJSONObject("resourceId") : null;
-            String channelId = resId != null ? resId.optString("channelId", "") : "";
-            if (!channelId.startsWith("UC") || channelId.length() < 4) continue;
-            String uploadsId = "UU" + channelId.substring(2);
-
-            try {
-                String plUrl = DATA_API
-                        + "/playlistItems?part=snippet,contentDetails&playlistId="
-                        + Uri.encode(uploadsId) + "&maxResults=3";
-                JSONObject plJson = getJson(plUrl, token);
-                JSONArray items = plJson.optJSONArray("items");
-                if (items == null) continue;
-                for (int j = 0; j < items.length(); j++) {
-                    JSONObject obj = items.optJSONObject(j);
-                    VideoItem item = mapDataApiPlaylistItem(obj);
-                    if (item == null || seen.containsKey(item.url)) continue;
-                    seen.put(item.url, Boolean.TRUE);
-                    JSONObject itemSnippet = obj != null ? obj.optJSONObject("snippet") : null;
-                    String publishedAt = itemSnippet != null ? itemSnippet.optString("publishedAt", "") : "";
-                    collected.add(new TimedVideo(publishedAt, item));
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-
-        collected.sort((a, b) -> b.publishedAt.compareTo(a.publishedAt));
-        List<VideoItem> result = new ArrayList<>();
-        int limit = Math.min(30, collected.size());
-        for (int i = 0; i < limit; i++) {
-            result.add(collected.get(i).item);
-        }
-        return result;
-    }
-
-    @NonNull
-    private static List<VideoItem> fetchPlaylistItemsSync(
-            @NonNull String playlistId,
-            @NonNull String token,
-            int maxResults) throws IOException, JSONException {
-        String url = DATA_API
-                + "/playlistItems?part=snippet,contentDetails&playlistId="
-                + Uri.encode(playlistId) + "&maxResults=" + maxResults;
-        JSONObject json = getJson(url, token);
-        JSONArray items = json.optJSONArray("items");
-        List<VideoItem> result = new ArrayList<>();
-        if (items == null) return result;
-        for (int i = 0; i < items.length(); i++) {
-            VideoItem mapped = mapDataApiPlaylistItem(items.optJSONObject(i));
-            if (mapped != null) result.add(mapped);
-        }
-        return result;
-    }
-
-    @Nullable
-    private static VideoItem mapDataApiPlaylistItem(@Nullable JSONObject obj) {
-        if (obj == null) return null;
-        JSONObject snippet = obj.optJSONObject("snippet");
-        JSONObject contentDetails = obj.optJSONObject("contentDetails");
-        if (snippet == null) return null;
-
-        String title = snippet.optString("title", "");
-        if ("Deleted video".equals(title) || "Private video".equals(title)) return null;
-
-        String videoId = contentDetails != null ? contentDetails.optString("videoId", "") : "";
-        if (videoId.isEmpty()) {
-            JSONObject resId = snippet.optJSONObject("resourceId");
-            if (resId != null) videoId = resId.optString("videoId", "");
-        }
-        if (videoId.isEmpty()) return null;
-
-        String uploader = snippet.optString("videoOwnerChannelTitle",
-                snippet.optString("channelTitle", "YouTube"));
-        String thumb = pickBestJsonThumb(snippet.optJSONObject("thumbnails"));
-        String rawDate = contentDetails != null ? contentDetails.optString("videoPublishedAt", "") : "";
-        if (rawDate.isEmpty()) rawDate = snippet.optString("publishedAt", "");
-        String formattedDate = YouTubeRepository.formatIsoDateTime(rawDate);
-        return new VideoItem(
-                "https://www.youtube.com/watch?v=" + videoId,
-                title.isEmpty() ? "YouTube video" : title,
-                uploader,
-                thumb,
-                1L,
-                formattedDate);
-    }
-
-    @NonNull
-    private static JSONObject getJson(@NonNull String url, @NonNull String token)
-            throws IOException, JSONException {
-        Request req = new Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer " + token)
-                .get()
-                .build();
-        OkHttpClient client = OkHttpDownloader.getInstance().getClient();
-        try (Response resp = client.newCall(req).execute()) {
-            ResponseBody body = resp.body();
-            String raw = body != null ? body.string() : "{}";
-            JSONObject json = new JSONObject(raw);
-            if (!resp.isSuccessful()) {
-                JSONObject err = json.optJSONObject("error");
-                String msg = err != null ? err.optString("message", "HTTP " + resp.code()) : "HTTP " + resp.code();
-                throw new IOException(msg);
-            }
-            return json;
-        }
-    }
-
-    @Nullable
-    private static String pickBestJsonThumb(@Nullable JSONObject thumbs) {
-        if (thumbs == null) return null;
-        for (String key : new String[]{"maxres", "standard", "high", "medium", "default"}) {
-            JSONObject obj = thumbs.optJSONObject(key);
-            if (obj != null) {
-                String url = obj.optString("url", "");
-                if (!url.isEmpty()) return url;
-            }
-        }
-        return null;
-    }
-
     @Nullable
     private static String pickBestInnerTubeThumb(@Nullable JSONObject thumbObj) {
         if (thumbObj == null) return null;
@@ -726,7 +431,7 @@ public final class YouTubeAccountApi {
     }
 
     @NonNull
-    private static HomeResult fetchHomeCookieSync(@NonNull OAuthStore store)
+    public static HomeResult fetchHomeCookieSync(@NonNull OAuthStore store)
             throws IOException, JSONException {
         JSONObject homeJson = postWebInnerTube(
                 store,
@@ -747,7 +452,7 @@ public final class YouTubeAccountApi {
     }
 
     @NonNull
-    private static List<PlaylistItem> fetchMyPlaylistsCookieSync(@NonNull OAuthStore store)
+    public static List<PlaylistItem> fetchMyPlaylistsCookieSync(@NonNull OAuthStore store)
             throws IOException, JSONException {
         Map<String, PlaylistItem> byId = new LinkedHashMap<>();
         byId.put("WL", new PlaylistItem("WL", "Watch Later", "Saved videos", null, -1L));
@@ -769,7 +474,7 @@ public final class YouTubeAccountApi {
     }
 
     @NonNull
-    private static List<VideoItem> fetchPlaylistVideosCookieSync(
+    public static List<VideoItem> fetchPlaylistVideosCookieSync(
             @NonNull OAuthStore store,
             @NonNull String playlistId) throws IOException, JSONException {
         String browseId = playlistId.startsWith("VL") ? playlistId : "VL" + playlistId;
@@ -993,6 +698,27 @@ public final class YouTubeAccountApi {
         }
     }
 
+    public static boolean addVideoToCookiePlaylistSync(
+            @NonNull OAuthStore store,
+            @NonNull String playlistId,
+            @NonNull String videoId) throws IOException, JSONException {
+        if (!store.isSignedIn()) {
+            throw new IOException("Adding to remote YouTube playlists requires Browser Sign-In.");
+        }
+        JSONArray actions = new JSONArray().put(new JSONObject()
+                .put("action", "ACTION_ADD_VIDEO")
+                .put("addedVideoId", videoId));
+        JSONObject extra = new JSONObject()
+                .put("playlistId", playlistId)
+                .put("actions", actions);
+        JSONObject resp = postWebInnerTube(store, INNERTUBE_EDIT_PLAYLIST, extra);
+        String status = resp.optString("status", "");
+        if (!status.isEmpty() && !"STATUS_SUCCEEDED".equalsIgnoreCase(status)) {
+            throw new IOException("YouTube rejected playlist update (" + status + ")");
+        }
+        return true;
+    }
+
     public static void addVideoToCookiePlaylist(
             @NonNull OAuthStore store,
             @NonNull String playlistId,
@@ -1000,21 +726,8 @@ public final class YouTubeAccountApi {
             @NonNull Callback<Boolean> callback) {
         EXECUTOR.execute(() -> {
             try {
-                if (store.getAuthMode() != OAuthStore.AuthMode.COOKIE) {
-                    throw new IOException("Adding to remote YouTube playlists requires Browser Sign-In.");
-                }
-                JSONArray actions = new JSONArray().put(new JSONObject()
-                        .put("action", "ACTION_ADD_VIDEO")
-                        .put("addedVideoId", videoId));
-                JSONObject extra = new JSONObject()
-                        .put("playlistId", playlistId)
-                        .put("actions", actions);
-                JSONObject resp = postWebInnerTube(store, INNERTUBE_EDIT_PLAYLIST, extra);
-                String status = resp.optString("status", "");
-                if (!status.isEmpty() && !"STATUS_SUCCEEDED".equalsIgnoreCase(status)) {
-                    throw new IOException("YouTube rejected playlist update (" + status + ")");
-                }
-                MAIN.post(() -> callback.onSuccess(true));
+                boolean ok = addVideoToCookiePlaylistSync(store, playlistId, videoId);
+                MAIN.post(() -> callback.onSuccess(ok));
             } catch (Throwable error) {
                 MAIN.post(() -> callback.onError(error));
             }

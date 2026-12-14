@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0F1115">
+<title>TubePocket Remote</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0F1115;color:#F3F4F6;font-family:system-ui,-apple-system,sans-serif;padding:12px 12px 24px}
+.wrap{max-width:760px;margin:0 auto}
+.box{background:#181B22;border-radius:14px;padding:12px 14px;margin-bottom:10px;border:1px solid #222631}
+.apk{border:1px solid #FF4E45;display:none}
+.hdr{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hdr-left{min-width:0;flex:1}
+.app-title{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{background:#222631;color:#A1A7B3;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;display:inline-block}
+.badge.on{background:#3B151B;color:#FF4E45}
+.badge.age{background:#B71C1C;color:#FFFFFF}
+.np{display:flex;gap:12px;align-items:center}
+.np img{width:96px;height:54px;object-fit:cover;border-radius:8px;background:#222631;display:none;flex-shrink:0}
+h1{margin:0 0 3px;font-size:16px;line-height:1.25}
+.sub{color:#A1A7B3;font-size:12px;margin:0}
+.seekwrap{margin-top:10px}
+.times{display:flex;justify-content:space-between;font-size:12px;color:#A1A7B3;margin-top:4px;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#FF4E45;height:6px;cursor:pointer;margin:0}
+.row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}
+input.txt{flex:1;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid #2B303D;background:#222631;color:#F3F4F6;font-size:14px}
+button,a.btn,select{padding:8px 10px;border-radius:10px;border:1px solid #2B303D;background:#222631;color:#F3F4F6;font-weight:600;font-size:12.5px;cursor:pointer;text-decoration:none;text-align:center}
+button:disabled,select:disabled{opacity:0.45;cursor:default}
+button.pri,a.pri{background:#FF4E45;border-color:#FF4E45;color:#fff}
+button.active{border-color:#FF4E45;color:#FF4E45;background:#2D181B}
+button.sm{padding:6px 9px;font-size:11.5px}
+button.danger{color:#FF8A80;border-color:#4A2226}
+.ctrl button{flex:1;min-width:52px}
+.ctrl select{flex:1;min-width:80px}
+.tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.tabs::-webkit-scrollbar{display:none}
+.tab{white-space:nowrap;border-radius:999px;padding:7px 12px;font-size:12px;background:#222631;border:1px solid #2B303D;color:#A1A7B3}
+.tab.active{background:#3B151B;border-color:#FF4E45;color:#F3F4F6}
+.item{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid #262A36}
+.item:first-child{border-top:none}
+.thumbwrap{position:relative;width:104px;height:58px;flex-shrink:0;border-radius:8px;overflow:hidden;background:#222631}
+.thumbwrap img{width:100%;height:100%;object-fit:cover;display:block}
+.dur{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,0.82);color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px}
+.meta{flex:1;min-width:0}
+.it{font-size:13.5px;font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.25}
+.iu{font-size:11.5px;color:#A1A7B3;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.voice-bar{display:none;margin-top:8px;padding:7px 10px;border-radius:10px;background:#2D181B;border:1px solid #FF4E45;font-size:12px;align-items:center;justify-content:space-between;gap:8px}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#222631;color:#F3F4F6;border:1px solid #374151;padding:9px 14px;border-radius:999px;font-size:12.5px;font-weight:600;z-index:99;display:none;box-shadow:0 6px 24px rgba(0,0,0,0.45)}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,0.72);display:none;align-items:center;justify-content:center;padding:16px;z-index:90}
+.modal{background:#181B22;border:1px solid #2B303D;border-radius:14px;width:100%;max-width:420px;max-height:80vh;display:flex;flex-direction:column;padding:14px}
+.modal-body{overflow-y:auto;margin-top:8px}
+.foot{text-align:center;margin:10px 0 4px;font-size:12px;color:#A1A7B3}
+.foot a{color:#FF4E45;text-decoration:none;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="box apk" id="apkCard">
+    <div class="hdr">
+      <div class="hdr-left"><h1>Install TubePocket APK</h1><p class="sub" id="apkMeta">Android app available</p></div>
+      <button class="sm" onclick="hideApk()">✕</button>
+    </div>
+    <div class="row"><a class="btn pri" style="flex:1" href="/tubepocket.apk">Download TubePocket.apk</a></div>
+  </div>
+
+  <div class="box" style="padding:10px 14px">
+    <div class="hdr">
+      <div class="hdr-left">
+        <div class="app-title" id="devHdr">TubePocket Remote</div>
+        <div class="sub" id="accHdr">Not signed in on receiver</div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <span class="badge" id="npBadge">Connecting…</span>
+        <button class="sm" onclick="refreshAll()" title="Refresh">↻</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="hdr" style="margin-bottom:8px">
+      <div style="display:flex;gap:6px;align-items:center">
+        <span class="badge age" id="ageBadge" style="display:none">18+</span>
+        <span class="badge" id="npQual"></span>
+      </div>
+      <div style="display:flex;gap:4px">
+        <button class="sm" onclick="copyPlaying('id')">Copy ID</button>
+        <button class="sm" onclick="copyPlaying('url')">Copy URL</button>
+        <button class="sm" onclick="openPlaylistModalForCurrent()">+ PL</button>
+        <button class="sm" onclick="ctrl({cmd:'refresh'})" title="Reload video">↻</button>
+      </div>
+    </div>
+    <div class="np">
+      <img id="npThumb" alt="">
+      <div class="meta">
+        <h1 id="npTitle">TubePocket Remote</h1>
+        <p class="sub" id="npMeta">Idle</p>
+        <p class="sub" id="npStats" style="margin-top:3px;display:none"></p>
+      </div>
+    </div>
+    <div class="seekwrap">
+      <input type="range" id="seekBar" min="0" max="1000" value="0">
+      <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
+    </div>
+    <div class="row ctrl">
+      <button onclick="ctrl({cmd:'prev'})">Prev</button>
+      <button onclick="ctrl({cmd:'seek_back'})">-10s</button>
+      <button class="pri" id="ppBtn" onclick="ctrl({cmd:'play_pause'})">Play</button>
+      <button onclick="ctrl({cmd:'seek_fwd'})">+10s</button>
+      <button onclick="ctrl({cmd:'next'})">Next</button>
+    </div>
+    <div class="row ctrl">
+      <select id="qualSel" onchange="pickQual(this.value)"></select>
+      <select id="spdSel" onchange="pickSpeed(this.value)"></select>
+      <select id="dubSel" onchange="pickDub(this.value)"></select>
+      <select id="ccSel" onchange="pickCc(this.value)"></select>
+    </div>
+    <div class="row ctrl">
+      <button id="loopBtn" onclick="ctrl({cmd:'repeat'})">Loop</button>
+      <button id="aoBtn" onclick="ctrl({cmd:'audio_only'})">Audio Only</button>
+      <button id="miniBtn" onclick="ctrl({cmd:'mini_player'})">Mini</button>
+      <button id="fsBtn" onclick="ctrl({cmd:'fullscreen'})">Full</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="sm" id="muteBtn" onclick="toggleMute()">🔊</button>
+      <span class="sub" style="min-width:60px" id="volLbl">Vol</span>
+      <input type="range" id="volBar" min="0" max="15" value="0" style="flex:1">
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="row" style="margin-top:0">
+      <input class="txt" id="q" placeholder="Search YouTube or paste URL..." onkeydown="if(event.key==='Enter')goSearch()">
+      <button id="micBtn" onclick="toggleVoice()" title="Voice Search" style="display:none">🎤</button>
+      <select id="langSel" onchange="saveLang(this.value)" style="display:none;padding:9px 8px">
+        <option value="en-US">EN</option>
+        <option value="vi-VN">VI</option>
+        <option value="ja-JP">JA</option>
+        <option value="ko-KR">KO</option>
+        <option value="zh-CN">ZH</option>
+        <option value="es-ES">ES</option>
+        <option value="fr-FR">FR</option>
+        <option value="de-DE">DE</option>
+      </select>
+      <button class="pri" onclick="goSearch()">Go</button>
+      <button onclick="playUrlInput()">Play URL</button>
+    </div>
+    <div class="voice-bar" id="voiceBar">
+      <span id="voiceLbl">🎤 Listening… speak now</span>
+      <button class="sm" onclick="stopVoice()">Stop</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="hdr" style="margin-bottom:8px">
+      <div class="tabs" id="tabBar">
+        <button class="tab active" data-tab="home" onclick="switchTab('home')">Home</button>
+        <button class="tab" data-tab="playlists" onclick="switchTab('playlists')">Playlists</button>
+        <button class="tab" data-tab="upnext" onclick="switchTab('upnext')">Up Next</button>
+        <button class="tab" data-tab="queue" id="tabQueueBtn" onclick="switchTab('queue')">Queue</button>
+        <button class="tab" data-tab="history" onclick="switchTab('history')">History</button>
+        <button class="tab" data-tab="search" id="tabSearchBtn" style="display:none" onclick="switchTab('search')">Search</button>
+      </div>
+    </div>
+    <div class="hdr" id="tabSubBar" style="margin-bottom:6px;display:none">
+      <span class="sub" id="tabSubLbl" style="font-weight:600;color:#F3F4F6"></span>
+      <div id="tabSubActs" style="display:flex;gap:6px"></div>
+    </div>
+    <div id="listBody"><p class="sub">Loading…</p></div>
+  </div>
+
+  <div class="foot">TubePocket • <a href="/tubepocket.apk">Download Android APK</a></div>
+</div>
+
+<div class="modal-bg" id="plModal" onclick="if(event.target===this)closePlModal()">
+  <div class="modal">
+    <div class="hdr">
+      <h1>Add to Playlist</h1>
+      <button class="sm" onclick="closePlModal()">✕</button>
+    </div>
+    <p class="sub" id="plModalTitle" style="margin-top:4px"></p>
+    <div class="row">
+      <input class="txt" id="newPlName" placeholder="New local playlist name…">
+      <button class="pri" onclick="createPlAndAdd()">Create</button>
+    </div>
+    <div class="modal-body" id="plModalList"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+var st={isPlaying:false,positionMs:0,durationMs:0,speed:1.0,maxVolume:15,volume:0,queue:[],related:[]};
+var localPosMs=0,scrubbing=false,volScrubbing=false,apkDismissed=false,lastNonZeroVol=8;
+var activeTab='home',searchItems=[],homeItems=[],homeSource='Home Feed',playlists=[];
+var openPl=null,openPlItems=[],historyItems=[],plTargetVideo=null;
+var sigQual='',sigSpd='',sigDub='',sigCc='';
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition,rec=null,listening=false;
+var isAndroid=/Android/i.test(navigator.userAgent||'');
+var LANGS=['vi','en','ja','ko','zh-CN','es','fr','de'];
+
+function toast(m){
+  var el=document.getElementById('toast');el.textContent=m;el.style.display='block';
+  clearTimeout(window._tTmr);window._tTmr=setTimeout(()=>{el.style.display='none';},2200);
+}
+function fmt(ms){
+  var s=Math.max(0,(ms/1000)|0),h=(s/3600)|0,m=((s%3600)/60)|0,r=s%60;
+  return h>0?(h+':'+(m<10?'0':'')+m+':'+(r<10?'0':'')+r):(m+':'+(r<10?'0':'')+r);
+}
+function hideApk(){apkDismissed=true;document.getElementById('apkCard').style.display='none';}
+function initVoice(){
+  if(!SR)return;
+  document.getElementById('micBtn').style.display='inline-block';
+  var ls=document.getElementById('langSel');ls.style.display='inline-block';
+  var saved=localStorage.getItem('tp_voice_lang')||'en-US';
+  if([...ls.options].some(o=>o.value===saved))ls.value=saved;
+}
+function saveLang(v){localStorage.setItem('tp_voice_lang',v);}
+function toggleVoice(){if(listening)stopVoice();else startVoice();}
+function startVoice(){
+  if(!SR)return;
+  stopVoice();
+  rec=new SR();
+  rec.lang=document.getElementById('langSel').value||'en-US';
+  rec.interimResults=true;rec.maxAlternatives=1;
+  listening=true;
+  document.getElementById('micBtn').className='active';
+  document.getElementById('voiceBar').style.display='flex';
+  document.getElementById('voiceLbl').textContent='🎤 Listening ('+rec.lang+')… speak now';
+  rec.onresult=function(e){
+    var txt='';for(var i=e.resultIndex;i<e.results.length;i++)txt+=e.results[i][0].transcript;
+    if(txt.trim()){
+      document.getElementById('q').value=txt.trim();
+      document.getElementById('voiceLbl').textContent='🎤 '+txt.trim();
+    }
+    if(e.results[e.results.length-1].isFinal){
+      stopVoice();
+      if(document.getElementById('q').value.trim())goSearch();
+    }
+  };
+  rec.onerror=function(e){toast('Voice error: '+(e.error||'failed'));stopVoice();};
+  rec.onend=function(){if(listening)stopVoice();};
+  try{rec.start();}catch(e){stopVoice();}
+}
+function stopVoice(){
+  listening=false;
+  document.getElementById('micBtn').className='';
+  document.getElementById('voiceBar').style.display='none';
+  if(rec){try{rec.abort();}catch(e){}rec=null;}
+}
+
+function updateSeekUi(posMs,durMs){
+  document.getElementById('tCur').textContent=fmt(posMs);
+  document.getElementById('tDur').textContent=fmt(durMs);
+  document.getElementById('seekBar').value=durMs>0?Math.min(1000,Math.max(0,Math.round(posMs*1000/durMs))):0;
+}
+
+function applyStatus(d){
+  if(!d||!d.device)return;
+  st=d;
+  if(isAndroid&&!apkDismissed){
+    document.getElementById('apkCard').style.display='block';
+    document.getElementById('apkMeta').textContent='v'+(d.version||'0.1.0')+' • '+(d.apkSizeMb||0)+' MB (Android 8.0+)';
+  }
+  document.getElementById('devHdr').textContent='TubePocket • '+d.device;
+  document.getElementById('accHdr').textContent=d.isSignedIn
+    ?((d.accountName||'YouTube Account')+(d.accountEmail?' ('+d.accountEmail+')':''))
+    :'Guest mode on receiver';
+  var img=document.getElementById('npThumb');
+  if(d.thumbnailUrl){img.src=d.thumbnailUrl;img.style.display='block';}else{img.style.display='none';}
+  document.getElementById('npTitle').textContent=d.playingTitle||('Idle on '+d.device);
+  document.getElementById('npMeta').textContent=(d.playingUploader||d.device)+(d.queueSize?' • Queue: '+d.queueSize:'');
+  var nps=document.getElementById('npStats');
+  nps.textContent=d.videoStatsText||'';nps.style.display=d.videoStatsText?'block':'none';
+  document.getElementById('ageBadge').style.display=d.ageRestricted?'inline-block':'none';
+  var b=document.getElementById('npBadge');
+  var stateTxt=d.isLoading?'Loading…':(d.playbackState===2?'Buffering…':(d.isPlaying?'Playing':(d.playingTitle?'Paused':'Idle')));
+  b.textContent=stateTxt;b.className=d.isPlaying?'badge on':'badge';
+  var q=document.getElementById('npQual');q.textContent=d.qualityLabel||'';q.style.display=d.qualityLabel?'inline-block':'none';
+  document.getElementById('ppBtn').textContent=d.isPlaying?'Pause':'Play';
+  document.getElementById('aoBtn').className=d.audioOnly?'active':'';
+  document.getElementById('loopBtn').className=d.repeatOne?'active':'';
+  document.getElementById('miniBtn').className=d.isMiniPlayer?'active':'';
+  document.getElementById('fsBtn').className=d.isFullscreen?'active':'';
+  document.getElementById('tabQueueBtn').textContent='Queue'+(d.queueSize?' ('+d.queueSize+')':'');
+  syncSelectors(d);
+  if(!scrubbing){localPosMs=d.positionMs||0;updateSeekUi(localPosMs,d.durationMs||0);}
+  if(!volScrubbing){
+    var v=d.volume||0,mv=d.maxVolume||15;
+    if(v>0)lastNonZeroVol=v;
+    var vb=document.getElementById('volBar');vb.max=mv;vb.value=v;
+    document.getElementById('volLbl').textContent='Vol '+v+'/'+mv;
+    document.getElementById('muteBtn').textContent=v===0?'🔇':'🔊';
+  }
+  if(activeTab==='queue'||activeTab==='upnext')renderActiveTab();
+}
+
+function syncSelectors(d){
+  var qs=document.getElementById('qualSel');
+  var qSig=JSON.stringify([d.qualities||[],d.qualityIndex,d.audioOnly,d.qualityLabel]);
+  if(qSig!==sigQual&&document.activeElement!==qs){
+    sigQual=qSig;qs.innerHTML='';
+    if(d.qualities&&d.qualities.length){
+      qs.disabled=false;
+      d.qualities.forEach(x=>{var o=document.createElement('option');o.value=x.index;o.textContent=x.label;o.selected=(!d.audioOnly&&x.index===d.qualityIndex);qs.appendChild(o);});
+    }else{
+      qs.disabled=true;var o=document.createElement('option');o.textContent=d.qualityLabel||'Auto';qs.appendChild(o);
+    }
+  }
+  var ss=document.getElementById('spdSel');
+  var sCur=Number(d.speed||1).toFixed(2).replace(/\.00$/,'').replace(/(\.\d)0$/,'$1');
+  if(sCur!==sigSpd&&document.activeElement!==ss){
+    sigSpd=sCur;ss.innerHTML='';
+    ['0.5','0.75','1','1.25','1.5','1.75','2'].forEach(v=>{
+      var o=document.createElement('option');o.value=v;o.textContent=(v==='1'?'1.0':v)+'x';
+      o.selected=Math.abs(Number(v)-Number(d.speed||1))<0.04;ss.appendChild(o);
+    });
+  }
+  var ds=document.getElementById('dubSel');
+  var dSig=JSON.stringify([d.dubs||[],d.dubIndex]);
+  if(dSig!==sigDub&&document.activeElement!==ds){
+    sigDub=dSig;ds.innerHTML='';
+    if(d.dubs&&d.dubs.length){
+      ds.disabled=false;
+      d.dubs.forEach(x=>{var o=document.createElement('option');o.value=x.index;o.textContent='Dub: '+(x.shortLabel||x.label);o.selected=(x.index===d.dubIndex);ds.appendChild(o);});
+    }else{
+      ds.disabled=true;var o=document.createElement('option');o.textContent='Dub: Orig';ds.appendChild(o);
+    }
+  }
+  var cs=document.getElementById('ccSel');
+  var cSig=JSON.stringify([d.subtitles||[],d.subtitlesOn,d.subtitleLabel,d.subtitleLangTag,d.canAutoTranslateCc]);
+  if(cSig!==sigCc&&document.activeElement!==cs){
+    sigCc=cSig;cs.innerHTML='';
+    var off=document.createElement('option');off.value='off';off.textContent='CC: Off';off.selected=!d.subtitlesOn;cs.appendChild(off);
+    (d.subtitles||[]).forEach(x=>{var o=document.createElement('option');o.value='t:'+x.index;o.textContent='CC: '+x.label;o.selected=(d.subtitlesOn&&d.subtitleLabel===x.label);cs.appendChild(o);});
+    if(d.canAutoTranslateCc){
+      LANGS.forEach(code=>{
+        var o=document.createElement('option');o.value='tr:'+code;o.textContent='CC: Tr '+code.toUpperCase();
+        o.selected=(d.subtitlesOn&&d.subtitleLangTag===code&&(d.subtitleLabel||'').indexOf('Translated')===0);
+        cs.appendChild(o);
+      });
+    }
+  }
+}
+
+function pickQual(v){if(v!==''&&!isNaN(Number(v)))ctrl({cmd:'quality',index:Number(v)});}
+function pickSpeed(v){if(v!==''&&!isNaN(Number(v)))ctrl({cmd:'speed',speed:Number(v)});}
+function pickDub(v){if(v!==''&&!isNaN(Number(v)))ctrl({cmd:'dub',index:Number(v)});}
+function pickCc(v){
+  if(v==='off')ctrl({cmd:'cc_off'});
+  else if(v.indexOf('t:')===0)ctrl({cmd:'cc_track',index:Number(v.slice(2))});
+  else if(v.indexOf('tr:')===0)ctrl({cmd:'cc_translate',lang:v.slice(3)});
+}
+function toggleMute(){
+  var cur=st.volume||0;
+  ctrl({cmd:'volume',volume:cur>0?0:(lastNonZeroVol||8)});
+}
+
+async function copyPlaying(kind){
+  var val=kind==='id'?(st.playingVideoId||''):(st.playingUrl||'');
+  if(!val){toast('Nothing playing');return;}
+  try{await navigator.clipboard.writeText(val);toast((kind==='id'?'Copied ID: ':'Copied URL: ')+val);}
+  catch(e){window.prompt(kind==='id'?'Video ID':'Video URL',val);}
+}
+
+function switchTab(t){
+  activeTab=t;
+  document.querySelectorAll('#tabBar .tab').forEach(b=>{
+    b.className=(b.dataset.tab===t)?'tab active':'tab';
+  });
+  if(t==='home'&&!homeItems.length)loadHome();
+  else if(t==='playlists')loadPlaylists();
+  else if(t==='history')loadHistory();
+  renderActiveTab();
+}
+function refreshAll(){
+  refresh();
+  if(activeTab==='home')loadHome();
+  else if(activeTab==='playlists'){if(openPl)openPlaylist(openPl);else loadPlaylists();}
+  else if(activeTab==='history')loadHistory();
+}
+
+function setSubBar(lbl,buttons){
+  var bar=document.getElementById('tabSubBar'),acts=document.getElementById('tabSubActs');
+  if(!lbl&&(!buttons||!buttons.length)){bar.style.display='none';return;}
+  bar.style.display='flex';
+  document.getElementById('tabSubLbl').textContent=lbl||'';
+  acts.innerHTML='';
+  (buttons||[]).forEach(b=>acts.appendChild(b));
+}
+function mkBtn(txt,cls,fn){
+  var b=document.createElement('button');b.className=cls||'sm';b.textContent=txt;b.onclick=fn;return b;
+}
+
+function renderVideoList(list,mode){
+  var body=document.getElementById('listBody');
+  body.innerHTML='';
+  if(!list||!list.length){
+    var p=document.createElement('p');p.className='sub';
+    p.textContent=mode==='queue'?'Queue is empty.':(mode==='upnext'?'No Up Next suggestions yet.':(mode==='history'?'Watch history is empty.':'No videos to show.'));
+    body.appendChild(p);return;
+  }
+  list.forEach((it,idx)=>{
+    var row=document.createElement('div');row.className='item';
+    var tw=document.createElement('div');tw.className='thumbwrap';
+    if(it.thumbnail){var im=document.createElement('img');im.src=it.thumbnail;im.loading='lazy';tw.appendChild(im);}
+    if(it.durationText){var d=document.createElement('span');d.className='dur';d.textContent=it.durationText;tw.appendChild(d);}
+    row.appendChild(tw);
+    var m=document.createElement('div');m.className='meta';
+    var t=document.createElement('div');t.className='it';t.textContent=it.title||'YouTube video';
+    var subParts=[it.uploader||'YouTube'];if(it.uploadDateText)subParts.push(it.uploadDateText);
+    var u=document.createElement('div');u.className='iu';u.textContent=subParts.join(' • ');
+    m.appendChild(t);m.appendChild(u);row.appendChild(m);
+    var a=document.createElement('div');a.className='acts';
+    if(mode==='queue'){
+      a.appendChild(mkBtn('Play','pri sm',()=>ctrl({cmd:'queue_play',index:idx})));
+      if(idx>0)a.appendChild(mkBtn('↑','sm',()=>ctrl({cmd:'queue_move',from:idx,to:idx-1})));
+      if(idx<list.length-1)a.appendChild(mkBtn('↓','sm',()=>ctrl({cmd:'queue_move',from:idx,to:idx+1})));
+      a.appendChild(mkBtn('✕','sm danger',()=>ctrl({cmd:'queue_remove',index:idx})));
+    }else{
+      a.appendChild(mkBtn('Play','pri sm',()=>playUrl(it.url)));
+      a.appendChild(mkBtn('+Q','sm',()=>qAdd(it)));
+      a.appendChild(mkBtn('+PL','sm',()=>openPlaylistModal(it)));
+      if(mode==='local_pl'){
+        a.appendChild(mkBtn('✕','sm danger',()=>removeFromLocalPl(openPl.id,it.url)));
+      }
+    }
+    row.appendChild(a);body.appendChild(row);
+  });
+}
+
+function renderPlaylists(){
+  var body=document.getElementById('listBody');body.innerHTML='';
+  if(!playlists.length){
+    body.innerHTML='<p class=sub>No playlists yet. Create one or sign in on receiver.</p>';return;
+  }
+  playlists.forEach(pl=>{
+    var row=document.createElement('div');row.className='item';row.style.cursor='pointer';
+    row.onclick=()=>openPlaylist(pl);
+    var tw=document.createElement('div');tw.className='thumbwrap';
+    if(pl.thumbnail){var im=document.createElement('img');im.src=pl.thumbnail;im.loading='lazy';tw.appendChild(im);}
+    row.appendChild(tw);
+    var m=document.createElement('div');m.className='meta';
+    var t=document.createElement('div');t.className='it';t.textContent=(pl.isLocal?'📁 ':'▶ ')+pl.title;
+    var u=document.createElement('div');u.className='iu';u.textContent=pl.subtitle||'Playlist';
+    m.appendChild(t);m.appendChild(u);row.appendChild(m);
+    row.appendChild(mkBtn('Open','sm',e=>{e.stopPropagation();openPlaylist(pl);}));
+    body.appendChild(row);
+  });
+}
+
+function renderActiveTab(){
+  if(activeTab==='home'){
+    setSubBar(homeSource,[mkBtn('↻ Refresh','sm',loadHome)]);
+    renderVideoList(homeItems,'feed');
+  }else if(activeTab==='playlists'){
+    if(openPl){
+      var btns=[mkBtn('← Back','sm',()=>{openPl=null;renderActiveTab();}),mkBtn('Play All','pri sm',()=>ctrl({cmd:'play_all',items:openPlItems}))];
+      if(openPl.isLocal)btns.push(mkBtn('Delete','sm danger',()=>deleteLocalPl(openPl)));
+      setSubBar(openPl.title+' ('+openPlItems.length+')',btns);
+      renderVideoList(openPlItems,openPl.isLocal?'local_pl':'feed');
+    }else{
+      setSubBar('Playlists',[mkBtn('+ New Local','pri sm',promptCreatePl),mkBtn('↻','sm',loadPlaylists)]);
+      renderPlaylists();
+    }
+  }else if(activeTab==='upnext'){
+    setSubBar('Up Next Suggestions',[]);
+    renderVideoList(st.related||[],'upnext');
+  }else if(activeTab==='queue'){
+    var ql=st.queue||[];
+    setSubBar('Queue ('+ql.length+')',ql.length?[mkBtn('Clear Queue','sm danger',()=>ctrl({cmd:'queue_clear'}))]:[]);
+    renderVideoList(ql,'queue');
+  }else if(activeTab==='history'){
+    setSubBar('Watch History',[mkBtn('↻','sm',loadHistory),mkBtn('Clear','sm danger',clearHistory)]);
+    renderVideoList(historyItems,'history');
+  }else if(activeTab==='search'){
+    setSubBar('Search Results ('+searchItems.length+')',[]);
+    renderVideoList(searchItems,'search');
+  }
+}
+
+async function loadHome(){
+  try{
+    const r=await fetch('/api/home');const d=await r.json();
+    homeSource=d.source||'Home Feed';homeItems=d.items||[];
+    if(activeTab==='home')renderActiveTab();
+  }catch(e){toast('Failed to load Home feed');}
+}
+async function loadPlaylists(){
+  try{
+    const r=await fetch('/api/playlists');const d=await r.json();
+    playlists=d.items||[];
+    if(activeTab==='playlists'&&!openPl)renderActiveTab();
+  }catch(e){toast('Failed to load playlists');}
+}
+async function openPlaylist(pl){
+  openPl=pl;openPlItems=[];renderActiveTab();
+  document.getElementById('listBody').innerHTML='<p class=sub>Loading playlist…</p>';
+  try{
+    const r=await fetch('/api/playlist?id='+encodeURIComponent(pl.id));const d=await r.json();
+    openPlItems=d.items||[];
+    if(activeTab==='playlists')renderActiveTab();
+  }catch(e){toast('Playlist load error');}
+}
+async function promptCreatePl(){
+  var name=window.prompt('New local playlist name:');
+  if(!name||!name.trim())return;
+  const r=await fetch('/api/playlist/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:name.trim()})});
+  if((await r.json()).ok){toast('Created '+name.trim());loadPlaylists();}
+}
+async function deleteLocalPl(pl){
+  if(!window.confirm('Delete local playlist "'+pl.title+'"?'))return;
+  await fetch('/api/playlist/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({playlistId:pl.id})});
+  openPl=null;toast('Deleted '+pl.title);loadPlaylists();
+}
+async function removeFromLocalPl(plId,url){
+  await fetch('/api/playlist/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({playlistId:plId,url:url})});
+  if(openPl)openPlaylist(openPl);
+}
+async function loadHistory(){
+  try{
+    const r=await fetch('/api/history');const d=await r.json();
+    historyItems=d.items||[];
+    if(activeTab==='history')renderActiveTab();
+  }catch(e){}
+}
+async function clearHistory(){
+  await fetch('/api/history/clear',{method:'POST'});historyItems=[];renderActiveTab();toast('History cleared');
+}
+
+function openPlaylistModalForCurrent(){
+  if(!st.playingUrl){toast('No video playing');return;}
+  openPlaylistModal({url:st.playingUrl,title:st.playingTitle,uploader:st.playingUploader,thumbnail:st.thumbnailUrl,duration:Math.round((st.durationMs||0)/1000)});
+}
+async function openPlaylistModal(video){
+  plTargetVideo=video;
+  document.getElementById('plModalTitle').textContent=video.title||'Selected video';
+  document.getElementById('newPlName').value='';
+  var box=document.getElementById('plModalList');
+  box.innerHTML='<p class=sub>Loading playlists…</p>';
+  document.getElementById('plModal').style.display='flex';
+  try{
+    const r=await fetch('/api/playlists');const d=await r.json();playlists=d.items||[];
+    box.innerHTML='';
+    if(!playlists.length){box.innerHTML='<p class=sub>No playlists found. Create a local playlist above.</p>';return;}
+    playlists.forEach(pl=>{
+      if(pl.id==='LL'||pl.id==='HL')return;
+      var row=document.createElement('div');row.className='item';
+      var m=document.createElement('div');m.className='meta';
+      var t=document.createElement('div');t.className='it';t.textContent=(pl.isLocal?'📁 ':'YouTube: ')+pl.title;
+      var u=document.createElement('div');u.className='iu';u.textContent=pl.subtitle||'';
+      m.appendChild(t);m.appendChild(u);row.appendChild(m);
+      row.appendChild(mkBtn('Add','pri sm',()=>addToPlaylist(pl)));
+      box.appendChild(row);
+    });
+  }catch(e){box.innerHTML='<p class=sub>Error loading playlists.</p>';}
+}
+function closePlModal(){document.getElementById('plModal').style.display='none';plTargetVideo=null;}
+async function createPlAndAdd(){
+  var name=document.getElementById('newPlName').value.trim();
+  if(!name){toast('Enter playlist name');return;}
+  const r=await fetch('/api/playlist/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:name,video:plTargetVideo})});
+  const d=await r.json();
+  if(d.ok){closePlModal();toast('Created & added to '+name);loadPlaylists();}
+}
+async function addToPlaylist(pl){
+  if(!plTargetVideo)return;
+  const r=await fetch('/api/playlist/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({playlistId:pl.id,isLocal:!!pl.isLocal,video:plTargetVideo})});
+  const d=await r.json();
+  if(d.ok){closePlModal();toast(d.added?'Added to '+pl.title:'Already in '+pl.title);}
+  else{toast('Error: '+(d.error||'failed'));}
+}
+
+async function refresh(){
+  if(document.hidden)return;
+  try{const r=await fetch('/api/status');applyStatus(await r.json());}
+  catch(e){document.getElementById('npBadge').textContent='Offline';}
+}
+async function ctrl(payload){
+  try{
+    const r=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    applyStatus(await r.json());
+  }catch(e){toast('Control failed');}
+}
+async function playUrl(u){
+  await fetch('/api/play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u})});
+  toast('Playing on receiver');setTimeout(refresh,450);
+}
+async function qAdd(it){
+  await fetch('/api/queue',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({url:it.url,title:it.title,uploader:it.uploader,durationSeconds:it.duration||0,thumbnailUrl:it.thumbnail||''})});
+  toast('Added to Queue');refresh();
+}
+function playUrlInput(){const v=document.getElementById('q').value.trim();if(v)playUrl(v);}
+async function goSearch(){
+  const v=document.getElementById('q').value.trim();if(!v)return;
+  if(v.startsWith('http://')||v.startsWith('https://')){playUrl(v);return;}
+  document.getElementById('tabSearchBtn').style.display='inline-block';
+  searchItems=[];switchTab('search');
+  document.getElementById('listBody').innerHTML='<p class=sub>Searching…</p>';
+  try{
+    const r=await fetch('/api/search?q='+encodeURIComponent(v));const d=await r.json();
+    searchItems=d.items||[];if(activeTab==='search')renderActiveTab();
+  }catch(e){document.getElementById('listBody').innerHTML='<p class=sub>Search error.</p>';}
+}
+
+var sb=document.getElementById('seekBar');
+sb.oninput=function(){scrubbing=true;var dur=st.durationMs||0;var p=Math.round(dur*(Number(sb.value)/1000));localPosMs=p;updateSeekUi(p,dur);};
+sb.onchange=function(){scrubbing=false;var dur=st.durationMs||0;var p=Math.round(dur*(Number(sb.value)/1000));localPosMs=p;ctrl({cmd:'seek',positionMs:p});};
+var vb=document.getElementById('volBar');
+vb.oninput=function(){volScrubbing=true;document.getElementById('volLbl').textContent='Vol '+vb.value+'/'+(st.maxVolume||15);};
+vb.onchange=function(){volScrubbing=false;ctrl({cmd:'volume',volume:Number(vb.value)});};
+
+setInterval(function(){if(!document.hidden&&st.isPlaying&&!scrubbing){localPosMs=Math.min(st.durationMs||localPosMs+1000,localPosMs+1000);updateSeekUi(localPosMs,st.durationMs||0);}},1000);
+initVoice();refresh();loadHome();setInterval(refresh,3000);
+</script>
+</body>
+</html>

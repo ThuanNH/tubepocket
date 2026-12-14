@@ -73,6 +73,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.Insets;
@@ -89,6 +90,7 @@ import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.appbar.AppBarLayout;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.tabs.TabLayout;
 
@@ -104,14 +106,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import vn.local.tubepocket.R;
 import vn.local.tubepocket.TubePocketApp;
-import vn.local.tubepocket.auth.AuthKeepAliveService;
-import vn.local.tubepocket.auth.DeviceOAuthManager;
 import vn.local.tubepocket.auth.OAuthStore;
-import vn.local.tubepocket.auth.PkceOAuthManager;
 import vn.local.tubepocket.auth.YouTubeCookieAuth;
 import vn.local.tubepocket.data.LocalPlaylistStore;
 import vn.local.tubepocket.data.PlaylistItem;
@@ -240,6 +238,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private TextView queueHeaderTitle;
     private MaterialButton btnQueueClear;
     private View listContainer;
+    private AppBarLayout mainAppBar;
     private RecyclerView videoList;
     private TextView emptyState;
     private ProgressBar listLoading;
@@ -281,7 +280,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Nullable private String clipboardUrl;
     @Nullable private String lastDismissedClipboardUrl;
     @Nullable private EditText activeCookieInput;
-    @Nullable private PkceOAuthManager activePkceManager;
     @Nullable private SpeechRecognizer inAppSpeechRecognizer;
     private boolean isVoiceListening;
     @Nullable private CarRemoteClient.StatusInfo lastRemoteStatus;
@@ -536,6 +534,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             bound = false;
         }
         service = null;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (mainPlayerView != null) {
+            mainPlayerView.setKeepScreenOn(false);
+        }
         if (stopForDismiss) {
             stopPlaybackIfNotBackground(activeService);
         }
@@ -558,12 +560,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         isActivityResumed = false;
         stopRemoteSyncLoops();
         stopInAppSpeechRecognizer(false);
-        if (activePkceManager != null) {
-            activePkceManager.cancel();
-            activePkceManager = null;
-        }
-        AuthKeepAliveService.stop(this);
         uiHandler.removeCallbacks(hideGestureBadgeTask);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (mainPlayerView != null) {
+            mainPlayerView.setKeepScreenOn(false);
+        }
         activeCookieInput = null;
         YouTubeRepository.clearPendingListVotes();
         try {
@@ -724,11 +725,32 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         queueHeaderTitle = findViewById(R.id.queue_header_title);
         btnQueueClear = findViewById(R.id.btn_queue_clear);
         listContainer = findViewById(R.id.list_container);
+        mainAppBar = findViewById(R.id.main_appbar);
         videoList = findViewById(R.id.video_list);
         emptyState = findViewById(R.id.empty_state);
         listLoading = findViewById(R.id.list_loading);
 
+        if (mainAppBar != null
+                && mainAppBar.getLayoutParams() instanceof CoordinatorLayout.LayoutParams appBarLp) {
+            AppBarLayout.Behavior behavior = new AppBarLayout.Behavior();
+            behavior.setDragCallback(new AppBarLayout.Behavior.DragCallback() {
+                @Override
+                public boolean canDrag(@NonNull AppBarLayout appBarLayout) {
+                    return !fullscreen && !isInPictureInPictureMode();
+                }
+            });
+            appBarLp.setBehavior(behavior);
+            mainAppBar.setLayoutParams(appBarLp);
+        }
+
         defaultPlayerFrameHeightPx = playerFrame.getLayoutParams().height;
+        playerFrame.addOnLayoutChangeListener((v, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (!fullscreen && !isInPictureInPictureMode()
+                    && (right - left) != (oldRight - oldLeft)) {
+                v.post(this::updateNonFullscreenPlayerHeight);
+            }
+        });
     }
 
     private void setupInsets() {
@@ -741,7 +763,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             Insets bars = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return windowInsets;
+            return WindowInsetsCompat.CONSUMED;
         });
     }
 
@@ -1513,6 +1535,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         TabLayout.Tab firstTab = tabs.getTabAt(TAB_RESULTS);
         if (firstTab != null) {
             firstTab.setText("Up Next");
+        }
+        if (mainAppBar != null && !fullscreen && !isInPictureInPictureMode()) {
+            mainAppBar.setExpanded(true, true);
         }
         if (service != null) {
             service.loadAndPlay(url);
@@ -3020,13 +3045,26 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 downX[0] = event.getX();
                 downY[0] = event.getY();
                 dragMode[0] = MODE_NONE;
-                if (mainPlayerView.isControllerFullyVisible()
-                        && v.getHeight() > 0 && event.getY() > v.getHeight() * 0.72f) {
+                boolean nearBottomControls = mainPlayerView.isControllerFullyVisible()
+                        && v.getHeight() > 0 && event.getY() > v.getHeight() * 0.72f;
+                if (fullscreen || nearBottomControls) {
+                    if (v.getParent() != null) {
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                }
+                if (nearBottomControls) {
                     return false;
+                }
+            } else if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() >= 2) {
+                if (v.getParent() != null) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
                 }
             }
 
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (v.getParent() != null) {
+                    v.getParent().requestDisallowInterceptTouchEvent(false);
+                }
                 if (holdingFastForward[0]) {
                     holdingFastForward[0] = false;
                     if (service != null) {
@@ -3044,7 +3082,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             scaleDetector.onTouchEvent(event);
             gestureDetector.onTouchEvent(event);
 
-            if (action == MotionEvent.ACTION_MOVE && !holdingFastForward[0]
+            if (fullscreen && action == MotionEvent.ACTION_MOVE && !holdingFastForward[0]
                     && !scalingActive[0] && event.getPointerCount() == 1) {
                 float dx = event.getX() - downX[0];
                 float dy = event.getY() - downY[0];
@@ -3120,14 +3158,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                     ? defaultPlayerFrameHeightPx
                     : Math.round(220f * dm.density);
         }
-        int width = playerFrame != null ? playerFrame.getWidth() : 0;
-        if (width <= 0) {
-            View root = findViewById(R.id.main_root);
-            width = root != null ? root.getWidth() : 0;
-        }
-        if (width <= 0) {
-            width = dm.widthPixels;
-        }
+        int measuredWidth = playerFrame != null ? playerFrame.getWidth() : 0;
+        int width = (measuredWidth > 0 && measuredWidth <= dm.widthPixels)
+                ? measuredWidth
+                : dm.widthPixels;
         float aspect = resolveCurrentVideoAspectRatio();
         int idealHeight = Math.round(width / aspect);
         int minHeight = Math.round(180f * dm.density);
@@ -3197,16 +3231,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
         }
         listContainer.setVisibility(nonPlayerVis);
-
-        ViewGroup.LayoutParams frameParams = playerFrame.getLayoutParams();
-        frameParams.height = enable
-                ? ViewGroup.LayoutParams.MATCH_PARENT
-                : computeNonFullscreenPlayerHeightPx();
-        playerFrame.setLayoutParams(frameParams);
-
-        ViewGroup.LayoutParams sectionParams = playerSection.getLayoutParams();
-        sectionParams.height = enable ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT;
-        playerSection.setLayoutParams(sectionParams);
+        updateAppBarForFullOverlay(enable);
 
         mainPlayerView.setFullscreenButtonState(enable);
         btnFullscreen.setText(enable ? "Exit Full" : "Fullscreen");
@@ -3228,26 +3253,72 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             hideGestureBadgeNow();
         }
         listContainer.setVisibility(vis);
-
-        ViewGroup.LayoutParams frameParams = playerFrame.getLayoutParams();
-        frameParams.height = inPip
-                ? ViewGroup.LayoutParams.MATCH_PARENT
-                : computeNonFullscreenPlayerHeightPx();
-        playerFrame.setLayoutParams(frameParams);
-
-        ViewGroup.LayoutParams sectionParams = playerSection.getLayoutParams();
-        sectionParams.height = inPip ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT;
-        playerSection.setLayoutParams(sectionParams);
+        updateAppBarForFullOverlay(inPip);
 
         mainPlayerView.setUseController(!inPip);
         refreshCarModeUi();
         ViewCompat.requestApplyInsets(findViewById(R.id.main_root));
     }
 
+    private void updateAppBarForFullOverlay(boolean fullOverlay) {
+        if (mainAppBar != null) {
+            mainAppBar.setExpanded(true, false);
+            ViewGroup.LayoutParams appBarParams = mainAppBar.getLayoutParams();
+            if (appBarParams != null) {
+                appBarParams.height = fullOverlay
+                        ? ViewGroup.LayoutParams.MATCH_PARENT
+                        : ViewGroup.LayoutParams.WRAP_CONTENT;
+                mainAppBar.setLayoutParams(appBarParams);
+            }
+        }
+
+        ViewGroup.LayoutParams frameParams = playerFrame.getLayoutParams();
+        frameParams.height = fullOverlay
+                ? ViewGroup.LayoutParams.MATCH_PARENT
+                : computeNonFullscreenPlayerHeightPx();
+        playerFrame.setLayoutParams(frameParams);
+
+        ViewGroup.LayoutParams sectionParams = playerSection.getLayoutParams();
+        sectionParams.height = fullOverlay
+                ? ViewGroup.LayoutParams.MATCH_PARENT
+                : ViewGroup.LayoutParams.WRAP_CONTENT;
+        if (sectionParams instanceof AppBarLayout.LayoutParams appBarChildLp) {
+            appBarChildLp.setScrollFlags(fullOverlay ? 0 : AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL);
+        }
+        playerSection.setLayoutParams(sectionParams);
+
+        if (!fullOverlay && mainAppBar != null) {
+            mainAppBar.setExpanded(true, false);
+        }
+    }
+
+    private void updateKeepScreenOn() {
+        boolean keepOn = false;
+        if (service != null && !service.isAudioOnly() && !service.isFloatingMiniPlayerActive()) {
+            Player p = getActivePlayer();
+            if (p != null) {
+                int state = p.getPlaybackState();
+                keepOn = p.isPlaying()
+                        || (p.getPlayWhenReady() && state == Player.STATE_BUFFERING);
+            }
+        }
+        if (keepOn) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        if (mainPlayerView != null) {
+            mainPlayerView.setKeepScreenOn(keepOn);
+        }
+    }
+
     private void refreshUi() {
         refreshTitleTranslateButton();
         refreshCarModeUi();
-        if (service == null) return;
+        if (service == null) {
+            updateKeepScreenOn();
+            return;
+        }
         ExtractedVideo video = service.getCurrentVideo();
         boolean isLoading = service.isLoading();
         String error = service.getErrorMessage();
@@ -3256,6 +3327,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             playerSection.setVisibility(View.GONE);
             playerOverlayTopBar.setVisibility(View.GONE);
             mainPlayerView.setPlayer(null);
+            updateKeepScreenOn();
             updatePipParams();
             refreshList();
             return;
@@ -3283,6 +3355,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         Player player = getActivePlayer();
         if (player == null) {
             mainPlayerView.setPlayer(null);
+            updateKeepScreenOn();
             return;
         }
         if (!audioOnly && !service.isFloatingMiniPlayerActive()) {
@@ -3292,6 +3365,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         } else if (!isInPictureInPictureMode()) {
             mainPlayerView.setPlayer(null);
         }
+        updateKeepScreenOn();
 
         String qualityLabel = "Video";
         if (video != null) {
@@ -3808,18 +3882,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             String emailLine = (email != null && !email.trim().isEmpty())
                     ? email.trim()
                     : "Not available (sign in again)";
-            boolean isCookie = oAuthStore.getAuthMode() == OAuthStore.AuthMode.COOKIE;
-            String method = isCookie ? "Browser Cookies" : "Google OAuth";
             StringBuilder msg = new StringBuilder();
             msg.append("Account: ").append(display)
                     .append("\nEmail: ").append(emailLine)
-                    .append("\nSign-in: ").append(method)
                     .append("\nFeed: ").append(homeSourceLabel)
                     .append("\nPlaylists loaded: ").append(myPlaylists.size());
-            if (!isCookie) {
-                msg.append("\n\nTip: Switch to Browser Sign-In for Home Recommendations, Watch Later, and videos requiring age confirmation.");
-            }
-            AlertDialog.Builder builder = new AlertDialog.Builder(this)
+            new AlertDialog.Builder(this)
                     .setTitle("YouTube Account")
                     .setMessage(msg.toString())
                     .setPositiveButton("Refresh Feeds", (d, w) -> loadSignedInAccountAndFeeds())
@@ -3832,131 +3900,19 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                         updateAccountButton();
                         refreshList();
                         Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show();
-                    });
-            if (!isCookie) {
-                builder.setNeutralButton("Browser Sign-In", (d, w) -> launchYouTubeWebSignIn());
-            } else {
-                builder.setNeutralButton("Close", null);
-            }
-            builder.show();
+                    })
+                    .setNeutralButton("Close", null)
+                    .show();
             return;
         }
 
-        AlertDialog.Builder signInDialog = new AlertDialog.Builder(this)
-                .setTitle("Sign in to YouTube")
-                .setMessage("YouTube Browser Sign-In (Recommended): Home Recommendations, Watch Later, Playlists, and videos requiring age confirmation.\n\nSign in with Google: connects Subscriptions & Playlists via Google API (no age confirmation).")
-                .setPositiveButton("YouTube Browser Sign-In", (d, w) -> launchYouTubeWebSignIn())
-                .setNeutralButton("More options", (d, w) -> showAdvancedSignInChooser());
-        if (OAuthStore.hasBuiltInClient()) {
-            signInDialog.setNegativeButton("Sign in with Google", (d, w) -> startOneTapGoogleSignIn());
-        } else {
-            signInDialog.setNegativeButton("Cancel", null);
-        }
-        signInDialog.show();
-    }
-
-    private void showAdvancedSignInChooser() {
-        String[] options = new String[]{
-                "Paste / Import cookies.txt",
-                "Custom OAuth (PKCE in Chrome)",
-                "TV Device OAuth (Code at google.com/device)"
-        };
         new AlertDialog.Builder(this)
-                .setTitle("More Sign-In Options")
-                .setItems(options, (d, which) -> {
-                    if (which == 0) {
-                        showCookieSignInDialog();
-                    } else if (which == 1) {
-                        showPkceOAuthDialog();
-                    } else {
-                        showTvDeviceOAuthDialog();
-                    }
-                })
+                .setTitle("Sign in to YouTube")
+                .setMessage("Sign in with your YouTube account to load Home Recommendations, Watch Later, Playlists, and age-confirmed videos. Your session is stored locally on this device.")
+                .setPositiveButton("YouTube Browser Sign-In", (d, w) -> launchYouTubeWebSignIn())
+                .setNeutralButton("Import cookies.txt", (d, w) -> showCookieSignInDialog())
                 .setNegativeButton("Cancel", null)
                 .show();
-    }
-
-    private void startOneTapGoogleSignIn() {
-        String cid = oAuthStore.getClientId();
-        String csec = oAuthStore.getClientSecret();
-        if (cid.isEmpty()) {
-            showAdvancedSignInChooser();
-            return;
-        }
-
-        int pad = Math.round(18 * getResources().getDisplayMetrics().density);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, pad / 2, pad, pad / 2);
-
-        TextView statusText = new TextView(this);
-        statusText.setText("Opening browser…");
-        statusText.setTextSize(14f);
-        box.addView(statusText);
-
-        MaterialButton btnRetry = new MaterialButton(this);
-        btnRetry.setText("Try Again");
-        btnRetry.setAllCaps(false);
-        btnRetry.setVisibility(View.GONE);
-        box.addView(btnRetry);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Signing in to YouTube")
-                .setView(box)
-                .setNegativeButton("Cancel", null)
-                .create();
-        dialog.setCanceledOnTouchOutside(false);
-        dialog.setOnDismissListener(d -> {
-            if (activePkceManager != null) {
-                activePkceManager.cancel();
-                activePkceManager = null;
-            }
-            AuthKeepAliveService.stop(MainActivity.this);
-        });
-
-        Runnable launchAuth = () -> {
-            btnRetry.setVisibility(View.GONE);
-            statusText.setText("Opening browser…");
-            if (activePkceManager != null) activePkceManager.cancel();
-            AuthKeepAliveService.start(MainActivity.this);
-            PkceOAuthManager pkce = new PkceOAuthManager();
-            activePkceManager = pkce;
-            pkce.startAuth(cid, csec, new PkceOAuthManager.Callback() {
-                @Override
-                public void onAuthUrlReady(@NonNull String authUrl) {
-                    if (!dialog.isShowing()) return;
-                    statusText.setText("Approve in browser to finish sign-in…");
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)));
-                }
-
-                @Override
-                public void onSuccess(@NonNull DeviceOAuthManager.TokenResponse token) {
-                    activePkceManager = null;
-                    AuthKeepAliveService.stop(MainActivity.this);
-                    oAuthStore.saveTokens(token.accessToken, token.refreshToken, token.expiresInSec);
-                    if (dialog.isShowing()) dialog.dismiss();
-                    updateAccountButton();
-                    TabLayout.Tab homeTab = tabs.getTabAt(TAB_HOME);
-                    if (homeTab != null) homeTab.select();
-                    loadSignedInAccountAndFeeds();
-                    Toast.makeText(MainActivity.this,
-                            "Signed in to YouTube!", Toast.LENGTH_SHORT).show();
-                }
-
-                @Override
-                public void onError(@NonNull Throwable error) {
-                    activePkceManager = null;
-                    AuthKeepAliveService.stop(MainActivity.this);
-                    if (!dialog.isShowing()) return;
-                    statusText.setText("Sign-in failed: " + error.getMessage());
-                    btnRetry.setVisibility(View.VISIBLE);
-                }
-            });
-        };
-
-        btnRetry.setOnClickListener(v -> launchAuth.run());
-        dialog.show();
-        launchAuth.run();
     }
 
     private void showCookieSignInDialog() {
@@ -4022,239 +3978,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 errorText.setText(err.getMessage());
                 errorText.setVisibility(View.VISIBLE);
             }
-        });
-
-        dialog.show();
-    }
-
-    private void showPkceOAuthDialog() {
-        int pad = Math.round(18 * getResources().getDisplayMetrics().density);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, pad / 2, pad, pad / 2);
-        scroll.addView(box);
-
-        TextView help = new TextView(this);
-        help.setText("Opens Chrome with a local loopback callback (Desktop/Android OAuth Client ID, youtube.readonly). No manual code entry needed.");
-        help.setTextSize(13f);
-        box.addView(help);
-
-        EditText clientIdInput = new EditText(this);
-        clientIdInput.setHint("OAuth Client ID (...apps.googleusercontent.com)");
-        clientIdInput.setSingleLine(true);
-        clientIdInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        clientIdInput.setText(oAuthStore.getCustomClientId());
-        box.addView(clientIdInput);
-
-        EditText clientSecretInput = new EditText(this);
-        clientSecretInput.setHint("Client Secret (required for Google Desktop OAuth)");
-        clientSecretInput.setSingleLine(true);
-        clientSecretInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        clientSecretInput.setText(oAuthStore.getCustomClientSecret());
-        box.addView(clientSecretInput);
-
-        TextView statusText = new TextView(this);
-        statusText.setTextSize(13f);
-        statusText.setVisibility(View.GONE);
-        box.addView(statusText);
-
-        MaterialButton btnLaunch = new MaterialButton(this);
-        btnLaunch.setText("Sign In with Browser");
-        btnLaunch.setAllCaps(false);
-        box.addView(btnLaunch);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("1-Tap Browser OAuth (PKCE)")
-                .setView(scroll)
-                .setNegativeButton("Cancel", null)
-                .create();
-        dialog.setOnDismissListener(d -> {
-            if (activePkceManager != null) {
-                activePkceManager.cancel();
-                activePkceManager = null;
-            }
-            AuthKeepAliveService.stop(MainActivity.this);
-        });
-
-        btnLaunch.setOnClickListener(v -> {
-            String cid = clientIdInput.getText().toString().trim();
-            String csec = clientSecretInput.getText().toString().trim();
-            if (cid.isEmpty()) {
-                clientIdInput.setError("Enter your OAuth Client ID");
-                return;
-            }
-            oAuthStore.saveClientConfig(cid, csec);
-            btnLaunch.setEnabled(false);
-            statusText.setText("Opening browser for sign-in…");
-            statusText.setVisibility(View.VISIBLE);
-
-            if (activePkceManager != null) activePkceManager.cancel();
-            AuthKeepAliveService.start(MainActivity.this);
-            PkceOAuthManager pkce = new PkceOAuthManager();
-            activePkceManager = pkce;
-            pkce.startAuth(cid, csec, new PkceOAuthManager.Callback() {
-                @Override
-                public void onAuthUrlReady(@NonNull String authUrl) {
-                    if (!dialog.isShowing()) return;
-                    statusText.setText("Approve in browser and return to TubePocket…");
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)));
-                }
-
-                @Override
-                public void onSuccess(@NonNull DeviceOAuthManager.TokenResponse token) {
-                    activePkceManager = null;
-                    AuthKeepAliveService.stop(MainActivity.this);
-                    oAuthStore.saveTokens(token.accessToken, token.refreshToken, token.expiresInSec);
-                    if (dialog.isShowing()) dialog.dismiss();
-                    updateAccountButton();
-                    TabLayout.Tab homeTab = tabs.getTabAt(TAB_HOME);
-                    if (homeTab != null) homeTab.select();
-                    loadSignedInAccountAndFeeds();
-                    Toast.makeText(MainActivity.this,
-                            "Signed in to YouTube!", Toast.LENGTH_SHORT).show();
-                }
-
-                @Override
-                public void onError(@NonNull Throwable error) {
-                    activePkceManager = null;
-                    AuthKeepAliveService.stop(MainActivity.this);
-                    if (!dialog.isShowing()) return;
-                    btnLaunch.setEnabled(true);
-                    statusText.setText("Error: " + error.getMessage());
-                }
-            });
-        });
-
-        dialog.show();
-    }
-
-    private void showTvDeviceOAuthDialog() {
-
-        int pad = Math.round(18 * getResources().getDisplayMetrics().density);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, pad / 2, pad, pad / 2);
-        scroll.addView(box);
-
-        TextView help = new TextView(this);
-        help.setText("Use your Google Cloud Console \"TVs and Limited Input devices\" OAuth Client ID & Secret (youtube.readonly).");
-        help.setTextSize(13f);
-        box.addView(help);
-
-        EditText clientIdInput = new EditText(this);
-        clientIdInput.setHint("OAuth Client ID (...apps.googleusercontent.com)");
-        clientIdInput.setSingleLine(true);
-        clientIdInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        clientIdInput.setText(oAuthStore.getCustomClientId());
-        box.addView(clientIdInput);
-
-        EditText clientSecretInput = new EditText(this);
-        clientSecretInput.setHint("Client Secret");
-        clientSecretInput.setSingleLine(true);
-        clientSecretInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        clientSecretInput.setText(oAuthStore.getCustomClientSecret());
-        box.addView(clientSecretInput);
-
-        TextView codeText = new TextView(this);
-        codeText.setTextSize(22f);
-        codeText.setGravity(Gravity.CENTER_HORIZONTAL);
-        codeText.setPadding(0, pad / 2, 0, pad / 4);
-        codeText.setVisibility(View.GONE);
-        box.addView(codeText);
-
-        TextView statusText = new TextView(this);
-        statusText.setTextSize(13f);
-        statusText.setVisibility(View.GONE);
-        box.addView(statusText);
-
-        MaterialButton btnOpenBrowser = new MaterialButton(this);
-        btnOpenBrowser.setText("Copy Code & Open google.com/device");
-        btnOpenBrowser.setAllCaps(false);
-        btnOpenBrowser.setVisibility(View.GONE);
-        box.addView(btnOpenBrowser);
-
-        MaterialButton btnGetCode = new MaterialButton(this);
-        btnGetCode.setText("Get Sign-In Code");
-        btnGetCode.setAllCaps(false);
-        box.addView(btnGetCode);
-
-        AtomicBoolean cancelPoll = new AtomicBoolean(false);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("TV Device Sign-In")
-                .setView(scroll)
-                .setNegativeButton("Cancel", null)
-                .create();
-        dialog.setOnDismissListener(d -> cancelPoll.set(true));
-
-        btnGetCode.setOnClickListener(v -> {
-            String cid = clientIdInput.getText().toString().trim();
-            String csec = clientSecretInput.getText().toString().trim();
-            if (cid.isEmpty()) {
-                clientIdInput.setError("Enter your TV OAuth Client ID");
-                return;
-            }
-            oAuthStore.saveClientConfig(cid, csec);
-            btnGetCode.setEnabled(false);
-            statusText.setText("Requesting sign-in code…");
-            statusText.setVisibility(View.VISIBLE);
-
-            DeviceOAuthManager.requestDeviceCode(cid, new DeviceOAuthManager.Callback<>() {
-                @Override
-                public void onSuccess(@NonNull DeviceOAuthManager.DeviceCodeResponse codeResp) {
-                    if (cancelPoll.get() || !dialog.isShowing()) return;
-                    codeText.setText(codeResp.userCode);
-                    codeText.setVisibility(View.VISIBLE);
-                    statusText.setText("Open " + codeResp.verificationUrl
-                            + " and enter the code above. Waiting for approval…");
-                    btnOpenBrowser.setVisibility(View.VISIBLE);
-                    btnOpenBrowser.setOnClickListener(b -> {
-                        ClipboardManager cm = getSystemService(ClipboardManager.class);
-                        if (cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("Google Device Code", codeResp.userCode));
-                        }
-                        Toast.makeText(MainActivity.this, "Code copied: " + codeResp.userCode,
-                                Toast.LENGTH_SHORT).show();
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(codeResp.verificationUrl)));
-                    });
-
-                    DeviceOAuthManager.pollForToken(
-                            cid,
-                            csec,
-                            codeResp.deviceCode,
-                            codeResp.intervalSec,
-                            codeResp.expiresInSec,
-                            cancelPoll,
-                            new DeviceOAuthManager.Callback<>() {
-                                @Override
-                                public void onSuccess(@NonNull DeviceOAuthManager.TokenResponse token) {
-                                    oAuthStore.saveTokens(token.accessToken, token.refreshToken, token.expiresInSec);
-                                    if (dialog.isShowing()) dialog.dismiss();
-                                    updateAccountButton();
-                                    TabLayout.Tab homeTab = tabs.getTabAt(TAB_HOME);
-                                    if (homeTab != null) homeTab.select();
-                                    loadSignedInAccountAndFeeds();
-                                    Toast.makeText(MainActivity.this,
-                                            "Signed in to YouTube!", Toast.LENGTH_SHORT).show();
-                                }
-
-                                @Override
-                                public void onError(@NonNull Throwable error) {
-                                    if (cancelPoll.get()) return;
-                                    btnGetCode.setEnabled(true);
-                                    statusText.setText("Error: " + error.getMessage());
-                                }
-                            });
-                }
-
-                @Override
-                public void onError(@NonNull Throwable error) {
-                    if (cancelPoll.get()) return;
-                    btnGetCode.setEnabled(true);
-                    statusText.setText("Error: " + error.getMessage());
-                }
-            });
         });
 
         dialog.show();
@@ -4612,9 +4335,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
 
         String videoId = item.extractVideoId();
-        if (oAuthStore.isSignedIn()
-                && oAuthStore.getAuthMode() == OAuthStore.AuthMode.COOKIE
-                && videoId != null && !videoId.isEmpty()) {
+        if (oAuthStore.isSignedIn() && videoId != null && !videoId.isEmpty()) {
             for (PlaylistItem pl : myPlaylists) {
                 if ("LL".equalsIgnoreCase(pl.id) || "HL".equalsIgnoreCase(pl.id)) continue;
                 labels.add("YouTube: " + pl.title);

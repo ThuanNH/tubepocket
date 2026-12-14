@@ -57,7 +57,6 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import vn.local.tubepocket.auth.DeviceOAuthManager;
 import vn.local.tubepocket.auth.OAuthStore;
 import vn.local.tubepocket.auth.YouTubeCookieAuth;
 import vn.local.tubepocket.data.VideoItem;
@@ -979,37 +978,6 @@ public final class YouTubeRepository {
             null,
             null,
             0);
-    private static final PlayerClientProfile CLIENT_ANDROID_VR = new PlayerClientProfile(
-            "ANDROID_VR",
-            "1.60.19",
-            "28",
-            "com.google.android.apps.youtube.vr.oculus/1.60.19 "
-                    + "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            "Android",
-            "12L",
-            "Oculus",
-            "Quest 3",
-            32);
-    private static final PlayerClientProfile CLIENT_ANDROID = new PlayerClientProfile(
-            "ANDROID",
-            "20.10.38",
-            "3",
-            "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-            "Android",
-            "14",
-            null,
-            null,
-            34);
-    private static final PlayerClientProfile CLIENT_IOS = new PlayerClientProfile(
-            "IOS",
-            "20.10.4",
-            "5",
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            "iOS",
-            "18.3.2.22D82",
-            "Apple",
-            "iPhone16,2",
-            0);
     private static final PlayerClientProfile CLIENT_MWEB = new PlayerClientProfile(
             "MWEB",
             "2.20250312.01.00",
@@ -1048,40 +1016,24 @@ public final class YouTubeRepository {
             @NonNull OAuthStore store,
             @NonNull Throwable originalError) throws Exception {
         String videoId = extractVideoId(null, url);
-        if (videoId == null || videoId.isEmpty()) return null;
+        if (videoId == null || videoId.isEmpty() || !store.isSignedIn()) return null;
 
-        OAuthStore.AuthMode mode = store.getAuthMode();
-        if (mode == OAuthStore.AuthMode.NONE) return null;
-
-        String cookieHeader = null;
-        String sapisid = null;
-        String accessToken = null;
-        PlayerClientProfile[] profiles;
-        if (mode == OAuthStore.AuthMode.COOKIE) {
-            cookieHeader = store.getCookieHeader();
-            sapisid = store.getSapisid();
-            if (cookieHeader == null || cookieHeader.isEmpty()
-                    || sapisid == null || sapisid.isEmpty()) {
-                return null;
-            }
-            profiles = new PlayerClientProfile[]{
-                    CLIENT_MWEB, CLIENT_WEB, CLIENT_TV, CLIENT_WEB_EMBEDDED
-            };
-        } else {
-            accessToken = DeviceOAuthManager.getValidAccessToken(store);
-            profiles = new PlayerClientProfile[]{
-                    CLIENT_TV, CLIENT_ANDROID_VR, CLIENT_ANDROID, CLIENT_IOS
-            };
+        String cookieHeader = store.getCookieHeader();
+        String sapisid = store.getSapisid();
+        if (cookieHeader == null || cookieHeader.isEmpty()
+                || sapisid == null || sapisid.isEmpty()) {
+            return null;
         }
+        PlayerClientProfile[] profiles = new PlayerClientProfile[]{
+                CLIENT_MWEB, CLIENT_WEB, CLIENT_TV, CLIENT_WEB_EMBEDDED
+        };
 
         Integer signatureTimestamp = null;
-        if (mode == OAuthStore.AuthMode.COOKIE) {
-            try {
-                signatureTimestamp = YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId);
-            } catch (Throwable e) {
-                Log.w("TubePocket", "Could not fetch signatureTimestamp for " + videoId
-                        + ": " + e.getMessage());
-            }
+        try {
+            signatureTimestamp = YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId);
+        } catch (Throwable e) {
+            Log.w("TubePocket", "Could not fetch signatureTimestamp for " + videoId
+                    + ": " + e.getMessage());
         }
 
         OkHttpClient client = OkHttpDownloader.getInstance().getClient();
@@ -1135,16 +1087,11 @@ public final class YouTubeRepository {
                     .header("X-Youtube-Client-Name", profile.clientIdHeader)
                     .header("X-Youtube-Client-Version", effectiveVersion)
                     .header("X-Goog-AuthUser", "0")
-                    .header("User-Agent", profile.userAgent);
-
-            if (mode == OAuthStore.AuthMode.COOKIE) {
-                reqBuilder.header("Cookie", cookieHeader);
-                reqBuilder.header("Authorization",
-                        YouTubeCookieAuth.buildSapisidHashHeader(sapisid, YOUTUBE_ORIGIN));
-                reqBuilder.header("X-Youtube-Bootstrap-Logged-In", "true");
-            } else {
-                reqBuilder.header("Authorization", "Bearer " + accessToken);
-            }
+                    .header("User-Agent", profile.userAgent)
+                    .header("Cookie", cookieHeader)
+                    .header("Authorization",
+                            YouTubeCookieAuth.buildSapisidHashHeader(sapisid, YOUTUBE_ORIGIN))
+                    .header("X-Youtube-Bootstrap-Logged-In", "true");
 
             try (Response resp = client.newCall(reqBuilder.build()).execute()) {
                 ResponseBody body = resp.body();
@@ -1182,12 +1129,7 @@ public final class YouTubeRepository {
                 || containsIgnoreCase(origMsg, "LOGIN_REQUIRED")
                 || containsIgnoreCase(origMsg, "confirm your age");
 
-        if (isAgeOrLogin && mode == OAuthStore.AuthMode.OAUTH) {
-            throw new IllegalStateException(
-                    "This video requires age confirmation via YouTube Browser Sign-In. "
-                            + "Tap here or open Account → Browser Sign-In.");
-        }
-        if (isAgeOrLogin && mode == OAuthStore.AuthMode.COOKIE) {
+        if (isAgeOrLogin) {
             String detail = !lastReason.isEmpty() ? lastReason : origMsg;
             throw new IllegalStateException(
                     "YouTube rejected playback (" + (!lastStatus.isEmpty() ? lastStatus : "LOGIN_REQUIRED")

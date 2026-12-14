@@ -110,7 +110,6 @@ public final class PlaybackService extends MediaSessionService {
     private int currentAudioTrackIndex;
     private boolean audioOnly;
     private boolean loading;
-    private boolean autoPlayNext = true;
     private boolean repeatOne;
     private boolean tempFastForward;
     private boolean skipPushPreviousOnce;
@@ -174,7 +173,7 @@ public final class PlaybackService extends MediaSessionService {
                 if (playbackState == Player.STATE_READY) {
                     retriedAfterError = false;
                 } else if (playbackState == Player.STATE_ENDED && !repeatOne) {
-                    playNextInQueueOrRelated();
+                    playNextInQueue();
                 }
                 notifyListeners();
             }
@@ -491,6 +490,19 @@ public final class PlaybackService extends MediaSessionService {
         queue.clear();
         persistQueue();
         notifyListeners();
+    }
+
+    public boolean moveQueueItem(int fromIndex, int toIndex) {
+        if (fromIndex < 0 || fromIndex >= queue.size()
+                || toIndex < 0 || toIndex >= queue.size()
+                || fromIndex == toIndex) {
+            return false;
+        }
+        VideoItem moved = queue.remove(fromIndex);
+        queue.add(toIndex, moved);
+        persistQueue();
+        notifyListeners();
+        return true;
     }
 
     public void playPlaylist(@NonNull List<VideoItem> items) {
@@ -822,13 +834,11 @@ public final class PlaybackService extends MediaSessionService {
         notifyListeners();
     }
 
-    private void playNextInQueueOrRelated() {
+    private void playNextInQueue() {
         if (!queue.isEmpty()) {
             VideoItem next = queue.remove(0);
             persistQueue();
             loadAndPlay(next.url);
-        } else if (autoPlayNext && currentVideo != null && !currentVideo.relatedVideos.isEmpty()) {
-            loadAndPlay(currentVideo.relatedVideos.get(0).url);
         }
     }
 

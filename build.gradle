@@ -2,24 +2,9 @@ plugins {
     id 'com.android.application' version '9.4.1'
 }
 
-def defaultOAuthClientId = ''
-def defaultOAuthClientSecret = ''
-def oauthClientFile = file('oauth_client.json')
-if (oauthClientFile.exists()) {
-    def parsed = new groovy.json.JsonSlurper().parse(oauthClientFile)
-    def cfg = parsed.installed ?: parsed.web ?: parsed
-    defaultOAuthClientId = (cfg?.client_id ?: '').toString().trim()
-    defaultOAuthClientSecret = (cfg?.client_secret ?: '').toString().trim()
-}
-def escapeJavaStr = { String s -> s.replace('\\', '\\\\').replace('"', '\\"') }
-
 android {
     namespace 'vn.local.tubepocket'
     compileSdk 36
-
-    buildFeatures {
-        buildConfig true
-    }
 
     defaultConfig {
         applicationId 'vn.local.tubepocket'
@@ -27,8 +12,6 @@ android {
         targetSdk 36
         versionCode 1
         versionName '0.1.0'
-        buildConfigField 'String', 'DEFAULT_OAUTH_CLIENT_ID', "\"${escapeJavaStr(defaultOAuthClientId)}\""
-        buildConfigField 'String', 'DEFAULT_OAUTH_CLIENT_SECRET', "\"${escapeJavaStr(defaultOAuthClientSecret)}\""
     }
 
     buildTypes {

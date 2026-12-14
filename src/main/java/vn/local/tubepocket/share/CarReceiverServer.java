@@ -39,6 +39,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import vn.local.tubepocket.TubePocketApp;
+import vn.local.tubepocket.auth.OAuthStore;
+import vn.local.tubepocket.data.LocalPlaylistStore;
+import vn.local.tubepocket.data.PlaylistItem;
 import vn.local.tubepocket.data.VideoItem;
 import vn.local.tubepocket.extractor.ExtractedVideo;
 import vn.local.tubepocket.extractor.YouTubeAccountApi;
@@ -202,7 +206,7 @@ public final class CarReceiverServer {
         }
 
         if ("/".equals(path) && "GET".equals(method)) {
-            writeText(out, "200 OK", "text/html; charset=utf-8", buildWebRemoteHtml());
+            writeText(out, "200 OK", "text/html; charset=utf-8", loadWebRemoteHtml());
             return;
         }
 
@@ -250,17 +254,9 @@ public final class CarReceiverServer {
             try {
                 List<VideoItem> results = YouTubeAccountApi.searchInnerTubeSync(q.trim());
                 JSONArray items = new JSONArray();
-                int limit = Math.min(15, results.size());
+                int limit = Math.min(20, results.size());
                 for (int i = 0; i < limit; i++) {
-                    VideoItem v = results.get(i);
-                    JSONObject obj = new JSONObject();
-                    obj.put("url", v.url);
-                    obj.put("title", v.title);
-                    obj.put("uploader", v.uploader);
-                    obj.put("duration", v.durationSeconds);
-                    obj.put("durationText", v.formattedDuration());
-                    if (v.thumbnailUrl != null) obj.put("thumbnail", v.thumbnailUrl);
-                    items.put(obj);
+                    items.put(videoToJson(results.get(i)));
                 }
                 JSONObject resp = new JSONObject();
                 resp.put("items", items);
@@ -268,6 +264,208 @@ public final class CarReceiverServer {
             } catch (Throwable error) {
                 writeJsonError(out, "500 Internal Server Error", error.getMessage());
             }
+            return;
+        }
+
+        if ("/api/home".equals(path) && "GET".equals(method)) {
+            try {
+                TubePocketApp app = getApp();
+                OAuthStore store = app != null ? app.getOAuthStore() : null;
+                boolean signedIn = store != null && store.isSignedIn();
+                JSONObject resp = new JSONObject();
+                resp.put("signedIn", signedIn);
+                if (!signedIn) {
+                    resp.put("source", "Sign in on receiver for Home Feed");
+                    resp.put("items", new JSONArray());
+                } else {
+                    YouTubeAccountApi.HomeResult res = YouTubeAccountApi.fetchHomeCookieSync(store);
+                    resp.put("source", res.sourceLabel);
+                    resp.put("items", videosToJsonArray(res.videos, 40));
+                }
+                writeText(out, "200 OK", "application/json; charset=utf-8", resp.toString());
+            } catch (Throwable error) {
+                writeJsonError(out, "500 Internal Server Error", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/playlists".equals(path) && "GET".equals(method)) {
+            try {
+                TubePocketApp app = getApp();
+                OAuthStore store = app != null ? app.getOAuthStore() : null;
+                boolean signedIn = store != null && store.isSignedIn();
+                JSONArray items = new JSONArray();
+                if (app != null) {
+                    for (PlaylistItem pl : app.getLocalPlaylistStore().getPlaylistSummaries()) {
+                        items.put(playlistToJson(pl, true));
+                    }
+                }
+                String remoteError = null;
+                if (signedIn) {
+                    try {
+                        for (PlaylistItem pl : YouTubeAccountApi.fetchMyPlaylistsCookieSync(store)) {
+                            items.put(playlistToJson(pl, false));
+                        }
+                    } catch (Throwable err) {
+                        remoteError = err.getMessage();
+                    }
+                }
+                JSONObject resp = new JSONObject();
+                resp.put("signedIn", signedIn);
+                resp.put("items", items);
+                if (remoteError != null) resp.put("error", remoteError);
+                writeText(out, "200 OK", "application/json; charset=utf-8", resp.toString());
+            } catch (Throwable error) {
+                writeJsonError(out, "500 Internal Server Error", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/playlist".equals(path) && "GET".equals(method)) {
+            String id = extractQueryParam(query, "id");
+            if (id == null || id.trim().isEmpty()) {
+                writeJsonError(out, "400 Bad Request", "Missing playlist id");
+                return;
+            }
+            String cleanId = id.trim();
+            try {
+                TubePocketApp app = getApp();
+                JSONObject resp = new JSONObject();
+                resp.put("id", cleanId);
+                if (LocalPlaylistStore.isLocalId(cleanId)) {
+                    resp.put("isLocal", true);
+                    List<VideoItem> list = app != null
+                            ? app.getLocalPlaylistStore().getVideos(cleanId) : List.of();
+                    resp.put("items", videosToJsonArray(list, 100));
+                } else {
+                    resp.put("isLocal", false);
+                    OAuthStore store = app != null ? app.getOAuthStore() : null;
+                    if (store == null || !store.isSignedIn()) {
+                        writeJsonError(out, "401 Unauthorized", "Sign in on receiver for YouTube playlists");
+                        return;
+                    }
+                    List<VideoItem> list = YouTubeAccountApi.fetchPlaylistVideosCookieSync(store, cleanId);
+                    resp.put("items", videosToJsonArray(list, 100));
+                }
+                writeText(out, "200 OK", "application/json; charset=utf-8", resp.toString());
+            } catch (Throwable error) {
+                writeJsonError(out, "500 Internal Server Error", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/playlist/create".equals(path) && "POST".equals(method)) {
+            try {
+                TubePocketApp app = getApp();
+                if (app == null) {
+                    writeJsonError(out, "500 Internal Server Error", "App unavailable");
+                    return;
+                }
+                JSONObject json = new JSONObject(bodyStr.isEmpty() ? "{}" : bodyStr);
+                String title = json.optString("title", "My Playlist");
+                VideoItem initial = parseVideoItemJson(json.optJSONObject("video"));
+                PlaylistItem created = app.getLocalPlaylistStore().createPlaylist(title, initial);
+                JSONObject resp = new JSONObject();
+                resp.put("ok", true);
+                resp.put("playlist", playlistToJson(created, true));
+                writeText(out, "200 OK", "application/json; charset=utf-8", resp.toString());
+            } catch (Throwable error) {
+                writeJsonError(out, "400 Bad Request", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/playlist/add".equals(path) && "POST".equals(method)) {
+            try {
+                TubePocketApp app = getApp();
+                JSONObject json = new JSONObject(bodyStr.isEmpty() ? "{}" : bodyStr);
+                String playlistId = json.optString("playlistId", "").trim();
+                VideoItem item = parseVideoItemJson(json.optJSONObject("video"));
+                if (playlistId.isEmpty() || item == null) {
+                    writeJsonError(out, "400 Bad Request", "Missing playlistId or video");
+                    return;
+                }
+                JSONObject resp = new JSONObject();
+                if (LocalPlaylistStore.isLocalId(playlistId) || json.optBoolean("isLocal", false)) {
+                    boolean added = app != null
+                            && app.getLocalPlaylistStore().addVideo(playlistId, item);
+                    resp.put("ok", true);
+                    resp.put("added", added);
+                } else {
+                    String vid = item.extractVideoId();
+                    OAuthStore store = app != null ? app.getOAuthStore() : null;
+                    if (vid == null || vid.isEmpty()) {
+                        writeJsonError(out, "400 Bad Request", "Invalid YouTube video ID");
+                        return;
+                    }
+                    if (store == null || !store.isSignedIn()) {
+                        writeJsonError(out, "401 Unauthorized", "Sign in on receiver for YouTube playlists");
+                        return;
+                    }
+                    YouTubeAccountApi.addVideoToCookiePlaylistSync(store, playlistId, vid);
+                    resp.put("ok", true);
+                    resp.put("added", true);
+                }
+                writeText(out, "200 OK", "application/json; charset=utf-8", resp.toString());
+            } catch (Throwable error) {
+                writeJsonError(out, "500 Internal Server Error", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/playlist/remove".equals(path) && "POST".equals(method)) {
+            try {
+                TubePocketApp app = getApp();
+                JSONObject json = new JSONObject(bodyStr.isEmpty() ? "{}" : bodyStr);
+                String playlistId = json.optString("playlistId", "").trim();
+                String videoUrl = json.optString("url", "").trim();
+                if (playlistId.isEmpty() || videoUrl.isEmpty() || app == null) {
+                    writeJsonError(out, "400 Bad Request", "Missing playlistId or url");
+                    return;
+                }
+                boolean removed = app.getLocalPlaylistStore().removeVideo(
+                        playlistId, new VideoItem(videoUrl, "", "", null, 0L));
+                writeText(out, "200 OK", "application/json", "{\"ok\":" + removed + "}");
+            } catch (Throwable error) {
+                writeJsonError(out, "400 Bad Request", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/playlist/delete".equals(path) && "POST".equals(method)) {
+            try {
+                TubePocketApp app = getApp();
+                JSONObject json = new JSONObject(bodyStr.isEmpty() ? "{}" : bodyStr);
+                String playlistId = json.optString("playlistId", "").trim();
+                if (playlistId.isEmpty() || app == null) {
+                    writeJsonError(out, "400 Bad Request", "Missing playlistId");
+                    return;
+                }
+                boolean deleted = app.getLocalPlaylistStore().deletePlaylist(playlistId);
+                writeText(out, "200 OK", "application/json", "{\"ok\":" + deleted + "}");
+            } catch (Throwable error) {
+                writeJsonError(out, "400 Bad Request", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/history".equals(path) && "GET".equals(method)) {
+            try {
+                TubePocketApp app = getApp();
+                List<VideoItem> list = app != null ? app.getHistoryStore().getAll() : List.of();
+                JSONObject resp = new JSONObject();
+                resp.put("items", videosToJsonArray(list, 50));
+                writeText(out, "200 OK", "application/json; charset=utf-8", resp.toString());
+            } catch (Throwable error) {
+                writeJsonError(out, "500 Internal Server Error", error.getMessage());
+            }
+            return;
+        }
+
+        if ("/api/history/clear".equals(path) && "POST".equals(method)) {
+            TubePocketApp app = getApp();
+            if (app != null) app.getHistoryStore().clear();
+            writeText(out, "200 OK", "application/json", "{\"ok\":true}");
             return;
         }
 
@@ -514,9 +712,107 @@ public final class CarReceiverServer {
                 return service.toggleReceiverFullscreen();
             case "mini_player":
                 return service.toggleReceiverMiniPlayer();
+            case "refresh": {
+                ExtractedVideo current = service.getCurrentVideo();
+                if (current == null) return false;
+                long posMs = player != null ? Math.max(0L, player.getCurrentPosition()) : 0L;
+                boolean wasPlaying = player != null && player.isPlaying();
+                service.loadAndPlayWithState(
+                        current.item.url, posMs, wasPlaying, null, null, null);
+                return true;
+            }
+            case "queue_move":
+                return service.moveQueueItem(
+                        body.optInt("from", -1), body.optInt("to", -1));
+            case "play_all": {
+                JSONArray arr = body.optJSONArray("items");
+                if (arr == null || arr.length() == 0) return false;
+                List<VideoItem> items = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    VideoItem vi = parseVideoItemJson(arr.optJSONObject(i));
+                    if (vi != null) items.add(vi);
+                }
+                if (items.isEmpty()) return false;
+                service.playPlaylist(items);
+                if (!service.isAudioOnly()) {
+                    Intent bringUp = new Intent(service, MainActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    service.startActivity(bringUp);
+                }
+                return true;
+            }
             default:
                 return false;
         }
+    }
+
+    @Nullable
+    private TubePocketApp getApp() {
+        return service.getApplication() instanceof TubePocketApp app ? app : null;
+    }
+
+    @Nullable
+    private static VideoItem parseVideoItemJson(@Nullable JSONObject json) {
+        if (json == null) return null;
+        String validUrl = YouTubeRepository.extractYouTubeUrl(json.optString("url", ""));
+        if (validUrl == null) return null;
+        String title = json.optString("title", "YouTube video").trim();
+        String uploader = json.optString("uploader", "YouTube").trim();
+        String thumb = json.optString("thumbnail", json.optString("thumbnailUrl", "")).trim();
+        long dur = Math.max(0L, json.optLong("duration", json.optLong("durationSeconds", 0L)));
+        String date = json.optString("uploadDateText", "").trim();
+        return new VideoItem(
+                validUrl,
+                title.isEmpty() ? "YouTube video" : title,
+                uploader.isEmpty() ? "YouTube" : uploader,
+                thumb.isEmpty() ? null : thumb,
+                dur,
+                date.isEmpty() ? null : date);
+    }
+
+    @NonNull
+    private static JSONObject videoToJson(@NonNull VideoItem v) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("url", v.url);
+            String vid = v.extractVideoId();
+            obj.put("videoId", vid != null ? vid : "");
+            obj.put("title", v.title);
+            obj.put("uploader", v.uploader);
+            obj.put("duration", v.durationSeconds);
+            obj.put("durationText", v.formattedDuration());
+            obj.put("thumbnail", v.thumbnailUrl != null ? v.thumbnailUrl : "");
+            obj.put("uploadDateText", v.uploadDateText != null ? v.uploadDateText : "");
+        } catch (Throwable ignored) {
+        }
+        return obj;
+    }
+
+    @NonNull
+    private static JSONArray videosToJsonArray(@NonNull List<VideoItem> list, int max) {
+        JSONArray arr = new JSONArray();
+        int limit = Math.min(max, list.size());
+        for (int i = 0; i < limit; i++) {
+            arr.put(videoToJson(list.get(i)));
+        }
+        return arr;
+    }
+
+    @NonNull
+    private static JSONObject playlistToJson(@NonNull PlaylistItem pl, boolean isLocal) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("id", pl.id);
+            obj.put("title", pl.title);
+            obj.put("subtitle", pl.subtitle);
+            obj.put("thumbnail", pl.thumbnailUrl != null ? pl.thumbnailUrl : "");
+            obj.put("itemCount", pl.itemCount);
+            obj.put("isLocal", isLocal);
+        } catch (Throwable ignored) {
+        }
+        return obj;
     }
 
     @NonNull
@@ -535,7 +831,18 @@ public final class CarReceiverServer {
             obj.put("playingTitle", current != null ? current.item.title : "");
             obj.put("playingUploader", current != null ? current.item.uploader : "");
             obj.put("playingUrl", current != null ? current.item.url : "");
+            obj.put("playingVideoId", current != null ? current.videoId : "");
+            obj.put("ageRestricted", current != null && current.ageRestricted);
             obj.put("thumbnailUrl", current != null && current.item.thumbnailUrl != null ? current.item.thumbnailUrl : "");
+
+            TubePocketApp app = getApp();
+            OAuthStore store = app != null ? app.getOAuthStore() : null;
+            boolean signedIn = store != null && store.isSignedIn();
+            obj.put("isSignedIn", signedIn);
+            String accName = store != null ? store.getAccountName() : null;
+            String accEmail = store != null ? store.getAccountEmail() : null;
+            obj.put("accountName", accName != null ? accName : "");
+            obj.put("accountEmail", accEmail != null ? accEmail : "");
             obj.put("isPlaying", player != null && player.isPlaying());
             obj.put("isLoading", service.isLoading());
             obj.put("playbackState", player != null ? player.getPlaybackState() : Player.STATE_IDLE);
@@ -635,16 +942,14 @@ public final class CarReceiverServer {
             JSONArray qArr = new JSONArray();
             int qLimit = Math.min(20, qList.size());
             for (int i = 0; i < qLimit; i++) {
-                VideoItem qi = qList.get(i);
-                JSONObject qo = new JSONObject();
+                JSONObject qo = videoToJson(qList.get(i));
                 qo.put("index", i);
-                qo.put("title", qi.title);
-                qo.put("uploader", qi.uploader);
-                qo.put("url", qi.url);
-                qo.put("durationText", qi.formattedDuration());
                 qArr.put(qo);
             }
             obj.put("queue", qArr);
+            obj.put("related", current != null
+                    ? videosToJsonArray(current.relatedVideos, 20)
+                    : new JSONArray());
 
             obj.put("version", resolveVersionName());
             File apkFile = new File(service.getApplicationInfo().sourceDir);
@@ -788,192 +1093,19 @@ public final class CarReceiverServer {
     }
 
     @NonNull
-    private static String buildWebRemoteHtml() {
-        return "<!doctype html><html><head><meta charset='utf-8'>"
-                + "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'>"
-                + "<meta name='apple-mobile-web-app-capable' content='yes'>"
-                + "<title>TubePocket Remote</title>"
-                + "<style>"
-                + "*{box-sizing:border-box}body{margin:0;background:#0F1115;color:#F3F4F6;"
-                + "font-family:system-ui,-apple-system,sans-serif;padding:14px}"
-                + ".box{background:#181B22;border-radius:14px;padding:14px;margin-bottom:12px}"
-                + ".apk{border:1px solid #FF4E45;display:none}"
-                + ".hdr{display:flex;align-items:center;justify-content:space-between;gap:8px}"
-                + ".badge{background:#222631;color:#A1A7B3;border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700}"
-                + ".badge.on{background:#3B151B;color:#FF4E45}"
-                + ".np{display:flex;gap:12px;align-items:center}"
-                + ".np img{width:88px;height:50px;object-fit:cover;border-radius:8px;background:#222631;display:none}"
-                + "h1{margin:0 0 4px;font-size:17px;line-height:1.25}.sub{color:#A1A7B3;font-size:12px;margin:0}"
-                + ".seekwrap{margin-top:12px}"
-                + ".times{display:flex;justify-content:space-between;font-size:12px;color:#A1A7B3;margin-top:4px;font-variant-numeric:tabular-nums}"
-                + "input[type=range]{width:100%;accent-color:#FF4E45;height:6px;cursor:pointer}"
-                + ".row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}"
-                + "input.txt{flex:1;min-width:0;padding:11px 12px;border-radius:10px;border:1px solid #2B303D;"
-                + "background:#222631;color:#F3F4F6;font-size:15px}"
-                + "button,a.btn{padding:10px 12px;border-radius:10px;border:1px solid #2B303D;background:#222631;"
-                + "color:#F3F4F6;font-weight:600;font-size:13px;cursor:pointer;text-decoration:none;text-align:center}"
-                + "button.pri,a.pri{background:#FF4E45;border-color:#FF4E45;color:#fff}"
-                + "button.active{border-color:#FF4E45;color:#FF4E45;background:#2D181B}"
-                + ".ctrl button{flex:1;min-width:56px}"
-                + ".item{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid #2B303D}"
-                + ".item:first-child{border-top:none}.meta{flex:1;min-width:0}"
-                + ".it{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
-                + ".iu{font-size:12px;color:#A1A7B3;margin-top:2px}"
-                + ".foot{text-align:center;margin:8px 0 4px;font-size:12px;color:#A1A7B3}"
-                + ".foot a{color:#FF4E45;text-decoration:none;font-weight:600}"
-                + "</style></head><body>"
-                + "<div class='box apk' id='apkCard'>"
-                + "<div class='hdr'><div><h1>Install TubePocket APK</h1>"
-                + "<p class='sub' id='apkMeta'>Android app available to install or cast</p></div>"
-                + "<button onclick='hideApk()' style='padding:6px 10px'>✕</button></div>"
-                + "<div class='row'><a class='btn pri' style='flex:1' href='/tubepocket.apk'>Download TubePocket.apk</a></div>"
-                + "</div>"
-                + "<div class='box'>"
-                + "<div class='hdr' style='margin-bottom:8px'><span class='badge' id='npBadge'>Connecting…</span>"
-                + "<span class='badge' id='npQual'></span></div>"
-                + "<div class='np'><img id='npThumb' alt=''>"
-                + "<div class='meta'><h1 id='npTitle'>TubePocket Headless Remote</h1>"
-                + "<p class='sub' id='npMeta'>Connecting…</p>"
-                + "<p class='sub' id='npStats' style='margin-top:3px;display:none'></p></div></div>"
-                + "<div class='seekwrap'>"
-                + "<input type='range' id='seekBar' min='0' max='1000' value='0'>"
-                + "<div class='times'><span id='tCur'>0:00</span><span id='tDur'>0:00</span></div>"
-                + "</div>"
-                + "<div class='row ctrl'>"
-                + "<button onclick=\"ctrl({cmd:'prev'})\">Prev</button>"
-                + "<button onclick=\"ctrl({cmd:'seek_back'})\">-10s</button>"
-                + "<button class='pri' id='ppBtn' onclick=\"ctrl({cmd:'play_pause'})\">Play</button>"
-                + "<button onclick=\"ctrl({cmd:'seek_fwd'})\">+10s</button>"
-                + "<button onclick=\"ctrl({cmd:'next'})\">Next</button>"
-                + "</div>"
-                + "<div class='row ctrl'>"
-                + "<select id='qualSel' onchange='pickQual(this.value)' style='flex:1;min-width:85px;padding:9px;border-radius:10px;border:1px solid #2B303D;background:#222631;color:#F3F4F6;font-weight:600;font-size:12px'></select>"
-                + "<select id='dubSel' onchange='pickDub(this.value)' style='flex:1;min-width:85px;padding:9px;border-radius:10px;border:1px solid #2B303D;background:#222631;color:#F3F4F6;font-weight:600;font-size:12px'></select>"
-                + "<select id='ccSel' onchange='pickCc(this.value)' style='flex:1;min-width:85px;padding:9px;border-radius:10px;border:1px solid #2B303D;background:#222631;color:#F3F4F6;font-weight:600;font-size:12px'></select>"
-                + "</div>"
-                + "<div class='row ctrl'>"
-                + "<button id='spdBtn' onclick='cycleSpeed()'>1.0x</button>"
-                + "<button id='loopBtn' onclick=\"ctrl({cmd:'repeat'})\">Loop</button>"
-                + "<button id='aoBtn' onclick=\"ctrl({cmd:'audio_only'})\">Audio Only</button>"
-                + "<button id='miniBtn' onclick=\"ctrl({cmd:'mini_player'})\">Mini</button>"
-                + "<button id='fsBtn' onclick=\"ctrl({cmd:'fullscreen'})\">Full</button>"
-                + "</div>"
-                + "<div class='row' style='margin-top:10px'>"
-                + "<span class='sub' style='min-width:54px' id='volLbl'>Vol</span>"
-                + "<input type='range' id='volBar' min='0' max='15' value='0' style='flex:1'>"
-                + "</div></div>"
-                + "<div class='box'><div class='row' style='margin-top:0'>"
-                + "<input class='txt' id='q' placeholder='Search YouTube or paste URL...' "
-                + "onkeydown=\"if(event.key==='Enter')goSearch()\">"
-                + "<button class='pri' onclick='goSearch()'>Search</button>"
-                + "<button onclick='playUrlInput()'>Play URL</button>"
-                + "</div></div>"
-                + "<div class='box' id='resBox' style='display:none'></div>"
-                + "<div class='box' id='queueBox' style='display:none'>"
-                + "<div class='hdr' style='margin-bottom:6px'><h1>Up Next Queue</h1>"
-                + "<button onclick=\"ctrl({cmd:'queue_clear'})\" style='padding:5px 10px;font-size:12px'>Clear</button></div>"
-                + "<div id='queueList'></div></div>"
-                + "<div class='foot'>TubePocket • <a href='/tubepocket.apk'>Android APK</a></div>"
-                + "<script>"
-                + "var st={isPlaying:false,positionMs:0,durationMs:0,speed:1.0,maxVolume:15,volume:0};"
-                + "var localPosMs=0,scrubbing=false,volScrubbing=false,apkDismissed=false;"
-                + "var isAndroid=/Android/i.test(navigator.userAgent||'');"
-                + "function fmt(ms){var s=Math.max(0,(ms/1000)|0);var h=(s/3600)|0,m=((s%3600)/60)|0,r=s%60;"
-                + "if(h>0)return h+':'+(m<10?'0':'')+m+':'+(r<10?'0':'')+r;return m+':'+(r<10?'0':'')+r;}"
-                + "function hideApk(){apkDismissed=true;document.getElementById('apkCard').style.display='none';}"
-                + "function updateSeekUi(posMs,durMs){"
-                + "document.getElementById('tCur').textContent=fmt(posMs);"
-                + "document.getElementById('tDur').textContent=fmt(durMs);"
-                + "document.getElementById('seekBar').value=durMs>0?Math.min(1000,Math.max(0,Math.round(posMs*1000/durMs))):0;"
-                + "}"
-                + "function applyStatus(d){if(!d||!d.device)return;st=d;"
-                + "if(isAndroid&&!apkDismissed){document.getElementById('apkCard').style.display='block';"
-                + "document.getElementById('apkMeta').textContent='v'+(d.version||'0.1.0')+' • '+(d.apkSizeMb||0)+' MB (Android 8.0+)';}"
-                + "var img=document.getElementById('npThumb');"
-                + "if(d.thumbnailUrl){img.src=d.thumbnailUrl;img.style.display='block';}else{img.style.display='none';}"
-                + "document.getElementById('npTitle').textContent=d.playingTitle||('Idle on '+d.device);"
-                + "document.getElementById('npMeta').textContent=(d.playingUploader||d.device)+(d.queueSize?' • Queue: '+d.queueSize:'');"
-                + "var nps=document.getElementById('npStats');nps.textContent=d.videoStatsText||'';nps.style.display=d.videoStatsText?'block':'none';"
-                + "var b=document.getElementById('npBadge');"
-                + "var stateTxt=d.isLoading?'Loading…':(d.playbackState===2?'Buffering…':(d.isPlaying?'Playing':(d.playingTitle?'Paused':'Idle')));"
-                + "b.textContent=stateTxt;b.className=d.isPlaying?'badge on':'badge';"
-                + "var q=document.getElementById('npQual');q.textContent=d.qualityLabel||'';q.style.display=d.qualityLabel?'inline-block':'none';"
-                + "document.getElementById('ppBtn').textContent=d.isPlaying?'Pause':'Play';"
-                + "document.getElementById('aoBtn').className=d.audioOnly?'active':'';"
-                + "document.getElementById('loopBtn').className=d.repeatOne?'active':'';"
-                + "document.getElementById('miniBtn').className=d.isMiniPlayer?'active':'';"
-                + "document.getElementById('fsBtn').className=d.isFullscreen?'active':'';"
-                + "document.getElementById('spdBtn').textContent=(Number(d.speed||1).toFixed(2).replace(/\\.00$/,'').replace(/(\\.\\d)0$/,'$1'))+'x';"
-                + "syncSelectors(d);"
-                + "if(!scrubbing){localPosMs=d.positionMs||0;updateSeekUi(localPosMs,d.durationMs||0);}"
-                + "if(!volScrubbing){var vb=document.getElementById('volBar');vb.max=d.maxVolume||15;vb.value=d.volume||0;"
-                + "document.getElementById('volLbl').textContent='Vol '+(d.volume||0)+'/'+(d.maxVolume||15);}"
-                + "renderQueue(d.queue||[]);"
-                + "}"
-                + "function syncSelectors(d){"
-                + "var qs=document.getElementById('qualSel');qs.innerHTML='';"
-                + "if(d.qualities&&d.qualities.length){qs.disabled=false;d.qualities.forEach(x=>{var o=document.createElement('option');o.value=x.index;o.textContent=x.label;o.selected=(!d.audioOnly&&x.index===d.qualityIndex);qs.appendChild(o);});}else{qs.disabled=true;var o=document.createElement('option');o.textContent=d.qualityLabel||'HD';qs.appendChild(o);}"
-                + "var ds=document.getElementById('dubSel');ds.innerHTML='';"
-                + "if(d.dubs&&d.dubs.length){ds.disabled=false;d.dubs.forEach(x=>{var o=document.createElement('option');o.value=x.index;o.textContent='Dub: '+(x.shortLabel||x.label);o.selected=(x.index===d.dubIndex);ds.appendChild(o);});}else{ds.disabled=true;var o=document.createElement('option');o.textContent='Dub: Orig';ds.appendChild(o);}"
-                + "var cs=document.getElementById('ccSel');cs.innerHTML='';"
-                + "var off=document.createElement('option');off.value='off';off.textContent='CC: Off';off.selected=!d.subtitlesOn;cs.appendChild(off);"
-                + "(d.subtitles||[]).forEach(x=>{var o=document.createElement('option');o.value='t:'+x.index;o.textContent='CC: '+x.label;o.selected=(d.subtitlesOn&&d.subtitleLabel===x.label);cs.appendChild(o);});"
-                + "if(d.canAutoTranslateCc){[['vi','CC: Translate VI'],['en','CC: Translate EN']].forEach(p=>{var o=document.createElement('option');o.value='tr:'+p[0];o.textContent=p[1];o.selected=(d.subtitlesOn&&d.subtitleLangTag===p[0]&&(d.subtitleLabel||'').indexOf('Translated')===0);cs.appendChild(o);});}"
-                + "}"
-                + "function pickQual(v){if(v!==''&&!isNaN(Number(v)))ctrl({cmd:'quality',index:Number(v)});}"
-                + "function pickDub(v){if(v!==''&&!isNaN(Number(v)))ctrl({cmd:'dub',index:Number(v)});}"
-                + "function pickCc(v){if(v==='off')ctrl({cmd:'cc_off'});else if(v.indexOf('t:')===0)ctrl({cmd:'cc_track',index:Number(v.slice(2))});else if(v.indexOf('tr:')===0)ctrl({cmd:'cc_translate',lang:v.slice(3)});}"
-                + "function renderQueue(list){var qb=document.getElementById('queueBox'),ql=document.getElementById('queueList');"
-                + "if(!list.length){qb.style.display='none';ql.innerHTML='';return;}"
-                + "qb.style.display='block';ql.innerHTML='';"
-                + "list.forEach(it=>{var row=document.createElement('div');row.className='item';"
-                + "var m=document.createElement('div');m.className='meta';"
-                + "var t=document.createElement('div');t.className='it';t.textContent=it.title;"
-                + "var u=document.createElement('div');u.className='iu';u.textContent=it.uploader+(it.durationText?' • '+it.durationText:'');"
-                + "m.appendChild(t);m.appendChild(u);row.appendChild(m);"
-                + "var bp=document.createElement('button');bp.className='pri';bp.textContent='Play';bp.onclick=()=>ctrl({cmd:'queue_play',index:it.index});"
-                + "var br=document.createElement('button');br.textContent='✕';br.onclick=()=>ctrl({cmd:'queue_remove',index:it.index});"
-                + "row.appendChild(bp);row.appendChild(br);ql.appendChild(row);});"
-                + "}"
-                + "async function refresh(){if(document.hidden)return;try{"
-                + "const r=await fetch('/api/status');applyStatus(await r.json());"
-                + "}catch(e){document.getElementById('npBadge').textContent='Offline';}}"
-                + "async function ctrl(payload){try{const r=await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},"
-                + "body:JSON.stringify(payload)});applyStatus(await r.json());}catch(e){}}"
-                + "function cycleSpeed(){var opts=[1.0,1.25,1.5,2.0,0.75];var cur=Number(st.speed||1.0);"
-                + "var idx=opts.findIndex(x=>Math.abs(x-cur)<0.05);var nxt=opts[(idx+1)%opts.length];ctrl({cmd:'speed',speed:nxt});}"
-                + "var sb=document.getElementById('seekBar');"
-                + "sb.oninput=function(){scrubbing=true;var dur=st.durationMs||0;var p=Math.round(dur*(Number(sb.value)/1000));"
-                + "localPosMs=p;updateSeekUi(p,dur);};"
-                + "sb.onchange=function(){scrubbing=false;var dur=st.durationMs||0;var p=Math.round(dur*(Number(sb.value)/1000));"
-                + "localPosMs=p;ctrl({cmd:'seek',positionMs:p});};"
-                + "var vb=document.getElementById('volBar');"
-                + "vb.oninput=function(){volScrubbing=true;document.getElementById('volLbl').textContent='Vol '+vb.value+'/'+(st.maxVolume||15);};"
-                + "vb.onchange=function(){volScrubbing=false;ctrl({cmd:'volume',volume:Number(vb.value)});};"
-                + "async function playUrl(u){await fetch('/api/play',{method:'POST',headers:{'Content-Type':'application/json'},"
-                + "body:JSON.stringify({url:u})});setTimeout(refresh,450);}"
-                + "async function qAdd(it){await fetch('/api/queue',{method:'POST',headers:{'Content-Type':'application/json'},"
-                + "body:JSON.stringify({url:it.url,title:it.title,uploader:it.uploader,durationSeconds:it.duration,thumbnailUrl:it.thumbnail||''})});refresh();}"
-                + "function playUrlInput(){const v=document.getElementById('q').value.trim();if(v)playUrl(v);}"
-                + "async function goSearch(){const v=document.getElementById('q').value.trim();if(!v)return;"
-                + "if(v.startsWith('http://')||v.startsWith('https://')){playUrl(v);return;}"
-                + "const box=document.getElementById('resBox');box.style.display='block';box.innerHTML='<p class=sub>Searching...</p>';"
-                + "try{const r=await fetch('/api/search?q='+encodeURIComponent(v));const d=await r.json();"
-                + "box.innerHTML='';(d.items||[]).forEach(it=>{"
-                + "const row=document.createElement('div');row.className='item';"
-                + "const m=document.createElement('div');m.className='meta';"
-                + "const t=document.createElement('div');t.className='it';t.textContent=it.title;"
-                + "const u=document.createElement('div');u.className='iu';u.textContent=it.uploader+' • '+(it.durationText||'');"
-                + "m.appendChild(t);m.appendChild(u);row.appendChild(m);"
-                + "const bp=document.createElement('button');bp.className='pri';bp.textContent='Play';bp.onclick=()=>playUrl(it.url);"
-                + "const bq=document.createElement('button');bq.textContent='+Q';bq.onclick=()=>qAdd(it);"
-                + "row.appendChild(bp);row.appendChild(bq);box.appendChild(row);});"
-                + "if(!(d.items||[]).length)box.innerHTML='<p class=sub>No videos found.</p>';"
-                + "}catch(e){box.innerHTML='<p class=sub>Search error.</p>';}}"
-                + "setInterval(function(){if(!document.hidden&&st.isPlaying&&!scrubbing){"
-                + "localPosMs=Math.min(st.durationMs||localPosMs+1000,localPosMs+1000);"
-                + "updateSeekUi(localPosMs,st.durationMs||0);}},1000);"
-                + "refresh();setInterval(refresh,3000);"
-                + "</script></body></html>";
+    private String loadWebRemoteHtml() {
+        try (InputStream is = service.getAssets().open("web_remote.html")) {
+            byte[] buf = new byte[4096];
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+            return baos.toString(StandardCharsets.UTF_8.name());
+        } catch (IOException e) {
+            Log.e(TAG, "Failed to load web_remote.html asset", e);
+            return "<!doctype html><html><body style='background:#0F1115;color:#F3F4F6;font-family:sans-serif;padding:24px'>"
+                    + "<h2>TubePocket Remote</h2><p>Unable to load remote UI.</p></body></html>";
+        }
     }
 }

@@ -66,8 +66,14 @@ public final class FloatingPlayerOverlay {
 
     private final Player.Listener playerListener = new Player.Listener() {
         @Override
+        public void onPlaybackStateChanged(int playbackState) {
+            updateKeepScreenOn();
+        }
+
+        @Override
         public void onIsPlayingChanged(boolean isPlaying) {
             updatePlayPauseIcon();
+            updateKeepScreenOn();
         }
 
         @Override
@@ -198,6 +204,7 @@ public final class FloatingPlayerOverlay {
             setControlsVisible(true);
         }
         updatePlayPauseIcon();
+        updateKeepScreenOn();
     }
 
     public void attachPlayer(@NonNull Player player) {
@@ -215,6 +222,25 @@ public final class FloatingPlayerOverlay {
             playerView.setPlayer(player);
         }
         updatePlayPauseIcon();
+        updateKeepScreenOn();
+    }
+
+    private void updateKeepScreenOn() {
+        if (!showing || rootView == null || layoutParams == null) return;
+        boolean keepOn = !audioOnlyMode && attachedPlayer != null
+                && (attachedPlayer.isPlaying()
+                        || (attachedPlayer.getPlayWhenReady()
+                                && attachedPlayer.getPlaybackState() == Player.STATE_BUFFERING));
+        int nextFlags = keepOn
+                ? (layoutParams.flags | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                : (layoutParams.flags & ~WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (nextFlags != layoutParams.flags) {
+            layoutParams.flags = nextFlags;
+            try {
+                windowManager.updateViewLayout(rootView, layoutParams);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
     }
 
     public void setAudioOnlyMode(boolean audioOnly, @Nullable String title) {
@@ -281,6 +307,7 @@ public final class FloatingPlayerOverlay {
             }
         }
         updatePlayPauseIcon();
+        updateKeepScreenOn();
     }
 
     public void hide() {
