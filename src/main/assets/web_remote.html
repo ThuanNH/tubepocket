@@ -30,6 +30,7 @@ input.txt{flex:1;min-width:0;padding:10px 12px;border-radius:10px;border:1px sol
 button,a.btn,select{padding:8px 10px;border-radius:10px;border:1px solid #2B303D;background:#222631;color:#F3F4F6;font-weight:600;font-size:12.5px;cursor:pointer;text-decoration:none;text-align:center}
 button:disabled,select:disabled{opacity:0.45;cursor:default}
 button.pri,a.pri{background:#FF4E45;border-color:#FF4E45;color:#fff}
+a.btn.disabled{opacity:0.45;background:#222631;border-color:#2B303D;color:#A1A7B3}
 button.active{border-color:#FF4E45;color:#FF4E45;background:#2D181B}
 button.sm{padding:6px 9px;font-size:11.5px}
 button.danger{color:#FF8A80;border-color:#4A2226}
@@ -55,16 +56,20 @@ button.danger{color:#FF8A80;border-color:#4A2226}
 .modal-body{overflow-y:auto;margin-top:8px}
 .foot{text-align:center;margin:10px 0 4px;font-size:12px;color:#A1A7B3}
 .foot a{color:#FF4E45;text-decoration:none;font-weight:600}
+.foot a.disabled{color:#6B7280;opacity:0.65}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="box apk" id="apkCard">
     <div class="hdr">
-      <div class="hdr-left"><h1>Install TubePocket APK</h1><p class="sub" id="apkMeta">Android app available</p></div>
+      <div class="hdr-left"><h1>Install TubePocket APK</h1><p class="sub" id="apkMeta">Mobile &amp; TV Android apps</p></div>
       <button class="sm" onclick="hideApk()">✕</button>
     </div>
-    <div class="row"><a class="btn pri" style="flex:1" href="/tubepocket.apk">Download TubePocket.apk</a></div>
+    <div class="row">
+      <a class="btn pri" id="btnApkMobile" style="flex:1;min-width:130px" href="/tubepocket-mobile.apk">Mobile APK</a>
+      <a class="btn pri" id="btnApkTv" style="flex:1;min-width:130px" href="/tubepocket-tv.apk">TV APK</a>
+    </div>
   </div>
 
   <div class="box" style="padding:10px 14px">
@@ -172,7 +177,7 @@ button.danger{color:#FF8A80;border-color:#4A2226}
     <div id="listBody"><p class="sub">Loading…</p></div>
   </div>
 
-  <div class="foot">TubePocket • <a href="/tubepocket.apk">Download Android APK</a></div>
+  <div class="foot">TubePocket • <a id="footApkMobile" href="/tubepocket-mobile.apk">Mobile APK</a> • <a id="footApkTv" href="/tubepocket-tv.apk">TV APK</a></div>
 </div>
 
 <div class="modal-bg" id="plModal" onclick="if(event.target===this)closePlModal()">
@@ -199,7 +204,7 @@ var activeTab='home',searchItems=[],homeItems=[],homeSource='Home Feed',playlist
 var openPl=null,openPlItems=[],historyItems=[],plTargetVideo=null;
 var sigQual='',sigSpd='',sigDub='',sigCc='';
 var SR=window.SpeechRecognition||window.webkitSpeechRecognition,rec=null,listening=false;
-var isAndroid=/Android/i.test(navigator.userAgent||'');
+var isIos=/iPhone|iPad|iPod/i.test(navigator.userAgent||'');
 var LANGS=['vi','en','ja','ko','zh-CN','es','fr','de'];
 
 function toast(m){
@@ -258,14 +263,35 @@ function updateSeekUi(posMs,durMs){
   document.getElementById('seekBar').value=durMs>0?Math.min(1000,Math.max(0,Math.round(posMs*1000/durMs))):0;
 }
 
+function syncApkLink(el,footEl,label,avail,sizeMb,href){
+  if(avail){
+    el.className='btn pri';el.href=href;
+    el.textContent=label+(sizeMb?' ('+sizeMb+' MB)':'');
+    el.onclick=null;
+    if(footEl){footEl.className='';footEl.href=href;footEl.onclick=null;}
+  }else{
+    el.className='btn disabled';el.href='#';
+    el.textContent=label+' (not on host)';
+    var block=function(e){e.preventDefault();toast(label+' is not installed on this host');};
+    el.onclick=block;
+    if(footEl){footEl.className='disabled';footEl.href='#';footEl.onclick=block;}
+  }
+}
+
 function applyStatus(d){
   if(!d||!d.device)return;
   st=d;
-  if(isAndroid&&!apkDismissed){
+  var mAvail=!!d.mobileApkAvailable,tAvail=!!d.tvApkAvailable;
+  syncApkLink(document.getElementById('btnApkMobile'),document.getElementById('footApkMobile'),'Mobile APK',mAvail,d.mobileApkSizeMb,'/tubepocket-mobile.apk');
+  syncApkLink(document.getElementById('btnApkTv'),document.getElementById('footApkTv'),'TV APK',tAvail,d.tvApkSizeMb,'/tubepocket-tv.apk');
+  var metaParts=[];
+  if(mAvail)metaParts.push('Mobile v'+(d.mobileApkVersion||d.version||'0.1.0')+(d.mobileApkSizeMb?' ('+d.mobileApkSizeMb+' MB)':''));
+  if(tAvail)metaParts.push('TV v'+(d.tvApkVersion||d.version||'0.1.0')+(d.tvApkSizeMb?' ('+d.tvApkSizeMb+' MB)':''));
+  document.getElementById('apkMeta').textContent=metaParts.length?(metaParts.join(' • ')+' • Android 8.0+'):'Android 8.0+';
+  if(!isIos&&!apkDismissed&&(mAvail||tAvail)){
     document.getElementById('apkCard').style.display='block';
-    document.getElementById('apkMeta').textContent='v'+(d.version||'0.1.0')+' • '+(d.apkSizeMb||0)+' MB (Android 8.0+)';
   }
-  document.getElementById('devHdr').textContent='TubePocket • '+d.device;
+  document.getElementById('devHdr').textContent=(d.app||'TubePocket')+' • '+d.device;
   document.getElementById('accHdr').textContent=d.isSignedIn
     ?((d.accountName||'YouTube Account')+(d.accountEmail?' ('+d.accountEmail+')':''))
     :'Guest mode on receiver';

@@ -42,6 +42,7 @@ import android.text.TextWatcher;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.Rational;
+import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -75,6 +76,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.SwitchCompat;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
@@ -142,6 +144,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private static final String KEY_CAR_HOST = "car_target_host";
     private static final String KEY_CAR_PORT = "car_target_port";
     private static final String KEY_CAR_NAME = "car_target_name";
+    private static final String KEY_AUTO_START_HOST = "auto_start_car_host";
+    private boolean autoStartHostChecked = false;
     private static final String ACTION_PIP_REWIND = "vn.local.tubepocket.PIP_REWIND";
     private static final String ACTION_PIP_PLAY_PAUSE = "vn.local.tubepocket.PIP_PLAY_PAUSE";
     private static final String ACTION_PIP_AUDIO_ONLY = "vn.local.tubepocket.PIP_AUDIO_ONLY";
@@ -417,6 +421,14 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 }
             });
             restoreForegroundVideoIfNeeded();
+            if (!autoStartHostChecked) {
+                autoStartHostChecked = true;
+                if (isAutoStartHostEnabled()
+                        && getSavedCarHostPort() == null
+                        && !service.isCarReceiverActive()) {
+                    service.startCarReceiver();
+                }
+            }
             if (pendingLaunchUrl != null) {
                 String url = pendingLaunchUrl;
                 String shortcutId = pendingShortcutId;
@@ -1811,6 +1823,18 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
     }
 
+    private boolean isAutoStartHostEnabled() {
+        return getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .getBoolean(KEY_AUTO_START_HOST, false);
+    }
+
+    private void setAutoStartHostEnabled(boolean enabled) {
+        getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_AUTO_START_HOST, enabled)
+                .apply();
+    }
+
     private boolean isConnectedToCarReceiver() {
         return (service == null || !service.isCarReceiverActive()) && getSavedCarHostPort() != null;
     }
@@ -2470,7 +2494,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         // Section 1: Unified 1-QR Host & Share
         root.addView(makeSectionTitle("1. Host & Share (1 QR — Remote + Android APK)"));
         TextView carHostDesc = makeSubLabel(
-                "Scan this 1 QR on any phone or tablet on the same Wi-Fi/Hotspot: Android browsers show an APK Download option + headless playback controls; iPhone/desktop browsers open the headless remote directly.");
+                "Scan this 1 QR on any phone, tablet, or computer on the same Wi-Fi/Hotspot: open the web remote or download the Mobile / TV APK.");
         root.addView(carHostDesc);
 
         MaterialButton btnToggleCarHost = makeDialogButton("Start Host & Show QR", true);
@@ -2481,6 +2505,24 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         root.addView(btnToggleCarHost);
         root.addView(qrCarHost);
         root.addView(carHostUrlView);
+
+        SwitchCompat switchAutoStartHost = new SwitchCompat(this);
+        switchAutoStartHost.setText("Start Host on startup");
+        switchAutoStartHost.setTextColor(primaryText);
+        switchAutoStartHost.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        switchAutoStartHost.setFocusable(true);
+        switchAutoStartHost.setChecked(isAutoStartHostEnabled());
+        int swPad = (int) (8 * getResources().getDisplayMetrics().density);
+        switchAutoStartHost.setPadding(0, swPad, 0, swPad);
+        switchAutoStartHost.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            setAutoStartHostEnabled(isChecked);
+            Toast.makeText(
+                    this,
+                    isChecked ? "Host will start automatically on launch"
+                            : "Host auto-start disabled",
+                    Toast.LENGTH_SHORT).show();
+        });
+        root.addView(switchAutoStartHost);
 
         MaterialButton btnQuickShare = makeDialogButton("Quick Share / Bluetooth APK", false);
         btnQuickShare.setOnClickListener(v -> ApkShareServer.shareApkViaSystemSheet(this));

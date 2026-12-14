@@ -53,6 +53,8 @@ import vn.local.tubepocket.ui.MainActivity;
 public final class CarReceiverServer {
     public static final int DEFAULT_PORT = 8787;
     public static final String NSD_SERVICE_TYPE = "_tubepocket._tcp.";
+    private static final String PKG_MOBILE = "vn.local.tubepocket";
+    private static final String PKG_TV = "vn.local.tubepocket.tv";
     private static final String TAG = "TubePocket";
 
     private final PlaybackService service;
@@ -210,32 +212,20 @@ public final class CarReceiverServer {
             return;
         }
 
+        if ("/tubepocket-mobile.apk".equals(path) && ("GET".equals(method) || "HEAD".equals(method))) {
+            serveApkFile(client, out, method, resolveApkFile(PKG_MOBILE), "TubePocket.apk");
+            return;
+        }
+
+        if ("/tubepocket-tv.apk".equals(path) && ("GET".equals(method) || "HEAD".equals(method))) {
+            serveApkFile(client, out, method, resolveApkFile(PKG_TV), "TubePocketTV.apk");
+            return;
+        }
+
         if ("/tubepocket.apk".equals(path) && ("GET".equals(method) || "HEAD".equals(method))) {
-            File apkFile = new File(service.getApplicationInfo().sourceDir);
-            if (!apkFile.isFile()) {
-                writeText(out, "404 Not Found", "text/plain; charset=utf-8", "APK not found");
-                return;
-            }
-            client.setSoTimeout(30000);
-            long len = apkFile.length();
-            String headers = "HTTP/1.1 200 OK\r\n"
-                    + "Content-Type: application/vnd.android.package-archive\r\n"
-                    + "Content-Disposition: attachment; filename=\"TubePocket.apk\"\r\n"
-                    + "Content-Length: " + len + "\r\n"
-                    + "Access-Control-Allow-Origin: *\r\n"
-                    + "Cache-Control: no-store\r\n"
-                    + "Connection: close\r\n\r\n";
-            out.write(headers.getBytes(StandardCharsets.US_ASCII));
-            if ("GET".equals(method)) {
-                try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(apkFile), 65536)) {
-                    byte[] buf = new byte[65536];
-                    int read;
-                    while ((read = bis.read(buf)) != -1) {
-                        out.write(buf, 0, read);
-                    }
-                }
-            }
-            out.flush();
+            String fallbackName = PKG_TV.equals(service.getPackageName())
+                    ? "TubePocketTV.apk" : "TubePocket.apk";
+            serveApkFile(client, out, method, resolveApkFile(service.getPackageName()), fallbackName);
             return;
         }
 
@@ -952,17 +942,79 @@ public final class CarReceiverServer {
                     : new JSONArray());
 
             obj.put("version", resolveVersionName());
-            File apkFile = new File(service.getApplicationInfo().sourceDir);
-            double sizeMb = apkFile.isFile() ? apkFile.length() / (1024.0 * 1024.0) : 0.0;
+            File selfApk = resolveApkFile(service.getPackageName());
+            double sizeMb = selfApk != null ? selfApk.length() / (1024.0 * 1024.0) : 0.0;
             obj.put("apkSizeMb", Math.round(sizeMb * 10.0) / 10.0);
+
+            File mobileApk = resolveApkFile(PKG_MOBILE);
+            File tvApk = resolveApkFile(PKG_TV);
+            obj.put("hostVariant", PKG_TV.equals(service.getPackageName()) ? "tv" : "mobile");
+            obj.put("mobileApkAvailable", mobileApk != null);
+            obj.put("mobileApkSizeMb", mobileApk != null
+                    ? Math.round((mobileApk.length() / (1024.0 * 1024.0)) * 10.0) / 10.0 : 0.0);
+            obj.put("mobileApkVersion", mobileApk != null ? resolveVersionName(PKG_MOBILE) : "");
+            obj.put("tvApkAvailable", tvApk != null);
+            obj.put("tvApkSizeMb", tvApk != null
+                    ? Math.round((tvApk.length() / (1024.0 * 1024.0)) * 10.0) / 10.0 : 0.0);
+            obj.put("tvApkVersion", tvApk != null ? resolveVersionName(PKG_TV) : "");
             return obj;
         }, new JSONObject());
     }
 
+    private void serveApkFile(
+            @NonNull Socket client,
+            @NonNull OutputStream out,
+            @NonNull String method,
+            @Nullable File apkFile,
+            @NonNull String filename) throws IOException {
+        if (apkFile == null || !apkFile.isFile() || !apkFile.canRead()) {
+            writeText(out, "404 Not Found", "text/plain; charset=utf-8", "APK not found");
+            return;
+        }
+        client.setSoTimeout(30000);
+        long len = apkFile.length();
+        String headers = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: application/vnd.android.package-archive\r\n"
+                + "Content-Disposition: attachment; filename=\"" + filename + "\"\r\n"
+                + "Content-Length: " + len + "\r\n"
+                + "Access-Control-Allow-Origin: *\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "Connection: close\r\n\r\n";
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        if ("GET".equals(method)) {
+            try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(apkFile), 65536)) {
+                byte[] buf = new byte[65536];
+                int read;
+                while ((read = bis.read(buf)) != -1) {
+                    out.write(buf, 0, read);
+                }
+            }
+        }
+        out.flush();
+    }
+
+    @Nullable
+    private File resolveApkFile(@NonNull String pkgName) {
+        try {
+            String src = pkgName.equals(service.getPackageName())
+                    ? service.getApplicationInfo().sourceDir
+                    : service.getPackageManager().getApplicationInfo(pkgName, 0).sourceDir;
+            File f = src != null ? new File(src) : null;
+            return (f != null && f.isFile() && f.canRead()) ? f : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     @NonNull
     private String resolveVersionName() {
+        return resolveVersionName(service.getPackageName());
+    }
+
+    @NonNull
+    private String resolveVersionName(@NonNull String pkgName) {
         try {
-            PackageInfo info = service.getPackageManager().getPackageInfo(service.getPackageName(), 0);
+            PackageInfo info = service.getPackageManager().getPackageInfo(pkgName, 0);
             if (info.versionName != null && !info.versionName.isEmpty()) {
                 return info.versionName;
             }
