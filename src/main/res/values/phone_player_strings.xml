@@ -1,0 +1,24 @@
+<resources>
+    <string name="tp_phone_position">Playback position</string>
+    <string name="tp_phone_close_video">Close player</string>
+    <string name="tp_phone_minimize">Minimize</string>
+    <string name="tp_phone_no_download_format">This item does not have a compatible offline format.</string>
+    <string name="tp_phone_no_download_wait">Wait until playback is ready, then try again.</string>
+    <string name="tp_phone_no_download_offline">This item is already playing from Downloads.</string>
+    <string name="tp_phone_no_download_restricted">Downloads are not offered for this restricted video.</string>
+    <string name="tp_phone_no_download_live">Live streams cannot be saved for offline playback.</string>
+    <string name="tp_phone_video_format">%1$s video</string>
+    <string name="tp_phone_save_format">Save %1$s</string>
+    <string name="tp_phone_save_permission">Download only if you own this media or have permission to save it. The copy stays in this app.</string>
+    <string name="tp_phone_added_download">Added to Downloads.</string>
+    <string name="tp_phone_already_download">The item is already queued, or the queue could not start.</string>
+    <string name="tp_phone_previous">Previous video</string>
+    <string name="tp_phone_next">Next video</string>
+    <string name="tp_phone_time">%1$s / %2$s</string>
+    <string name="tp_phone_captions_on">Captions on</string>
+    <string name="tp_phone_repeat_off">Turn repeat off</string>
+    <string name="tp_phone_repeat">Repeat video</string>
+    <string name="tp_phone_loading">Loading video…</string>
+    <string name="tp_phone_unable">Unable to play video</string>
+    <string name="tp_phone_error">Error</string>
+</resources>

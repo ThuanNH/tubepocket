@@ -1,0 +1,24 @@
+<resources>
+    <string name="tp_phone_position">Vị trí phát</string>
+    <string name="tp_phone_close_video">Đóng trình phát</string>
+    <string name="tp_phone_minimize">Thu nhỏ</string>
+    <string name="tp_phone_no_download_format">Mục này không có định dạng tương thích để lưu ngoại tuyến.</string>
+    <string name="tp_phone_no_download_wait">Chờ trình phát sẵn sàng rồi thử lại.</string>
+    <string name="tp_phone_no_download_offline">Mục này đang phát từ tệp đã tải xuống.</string>
+    <string name="tp_phone_no_download_restricted">Không hỗ trợ tải xuống video bị giới hạn này.</string>
+    <string name="tp_phone_no_download_live">Không thể lưu luồng trực tiếp để phát ngoại tuyến.</string>
+    <string name="tp_phone_video_format">Video %1$s</string>
+    <string name="tp_phone_save_format">Lưu %1$s</string>
+    <string name="tp_phone_save_permission">Chỉ tải xuống nội dung bạn sở hữu hoặc được phép lưu. Bản sao được lưu trong ứng dụng này.</string>
+    <string name="tp_phone_added_download">Đã thêm vào danh sách tải xuống.</string>
+    <string name="tp_phone_already_download">Mục đã có trong hàng đợi hoặc không thể bắt đầu tải xuống.</string>
+    <string name="tp_phone_previous">Video trước</string>
+    <string name="tp_phone_next">Video tiếp theo</string>
+    <string name="tp_phone_time">%1$s / %2$s</string>
+    <string name="tp_phone_captions_on">Đã bật phụ đề</string>
+    <string name="tp_phone_repeat_off">Tắt lặp lại</string>
+    <string name="tp_phone_repeat">Lặp lại video</string>
+    <string name="tp_phone_loading">Đang tải video…</string>
+    <string name="tp_phone_unable">Không thể phát video</string>
+    <string name="tp_phone_error">Lỗi</string>
+</resources>

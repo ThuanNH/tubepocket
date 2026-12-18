@@ -272,7 +272,7 @@ function syncApkLink(el,footEl,label,avail,sizeMb,href){
   }else{
     el.className='btn disabled';el.href='#';
     el.textContent=label+' (not on host)';
-    var block=function(e){e.preventDefault();toast(label+' is not installed on this host');};
+    var block=function(e){e.preventDefault();toast(label+' is not bundled in this edition');};
     el.onclick=block;
     if(footEl){footEl.className='disabled';footEl.href='#';footEl.onclick=block;}
   }
@@ -285,8 +285,8 @@ function applyStatus(d){
   syncApkLink(document.getElementById('btnApkMobile'),document.getElementById('footApkMobile'),'Mobile APK',mAvail,d.mobileApkSizeMb,'/tubepocket-mobile.apk');
   syncApkLink(document.getElementById('btnApkTv'),document.getElementById('footApkTv'),'TV APK',tAvail,d.tvApkSizeMb,'/tubepocket-tv.apk');
   var metaParts=[];
-  if(mAvail)metaParts.push('Mobile v'+(d.mobileApkVersion||d.version||'0.1.0')+(d.mobileApkSizeMb?' ('+d.mobileApkSizeMb+' MB)':''));
-  if(tAvail)metaParts.push('TV v'+(d.tvApkVersion||d.version||'0.1.0')+(d.tvApkSizeMb?' ('+d.tvApkSizeMb+' MB)':''));
+  if(mAvail)metaParts.push('Phone APK'+(d.mobileApkVersion?' v'+d.mobileApkVersion:'')+(d.mobileApkSizeMb?' ('+d.mobileApkSizeMb+' MB)':''));
+  if(tAvail)metaParts.push('TV APK'+(d.tvApkVersion?' v'+d.tvApkVersion:'')+(d.tvApkSizeMb?' ('+d.tvApkSizeMb+' MB)':''));
   document.getElementById('apkMeta').textContent=metaParts.length?(metaParts.join(' • ')+' • Android 8.0+'):'Android 8.0+';
   if(!isIos&&!apkDismissed&&(mAvail||tAvail)){
     document.getElementById('apkCard').style.display='block';

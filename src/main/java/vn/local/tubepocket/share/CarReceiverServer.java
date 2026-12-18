@@ -68,8 +68,11 @@ public final class CarReceiverServer {
     @Nullable private NsdManager nsdManager;
     @Nullable private NsdManager.RegistrationListener nsdListener;
 
+    private final BundledApks installers;
+
     public CarReceiverServer(@NonNull PlaybackService service) {
         this.service = service;
+        this.installers = new BundledApks(service);
     }
 
     public synchronized int start() throws IOException {
@@ -213,19 +216,18 @@ public final class CarReceiverServer {
         }
 
         if ("/tubepocket-mobile.apk".equals(path) && ("GET".equals(method) || "HEAD".equals(method))) {
-            serveApkFile(client, out, method, resolveApkFile(PKG_MOBILE), "TubePocket.apk");
+            serveApkFile(client, out, method, BundledApks.Kind.PHONE);
             return;
         }
 
         if ("/tubepocket-tv.apk".equals(path) && ("GET".equals(method) || "HEAD".equals(method))) {
-            serveApkFile(client, out, method, resolveApkFile(PKG_TV), "TubePocketTV.apk");
+            serveApkFile(client, out, method, BundledApks.Kind.TV);
             return;
         }
 
         if ("/tubepocket.apk".equals(path) && ("GET".equals(method) || "HEAD".equals(method))) {
-            String fallbackName = PKG_TV.equals(service.getPackageName())
-                    ? "TubePocketTV.apk" : "TubePocket.apk";
-            serveApkFile(client, out, method, resolveApkFile(service.getPackageName()), fallbackName);
+            BundledApks.Kind own = PKG_TV.equals(service.getPackageName()) ? BundledApks.Kind.TV : BundledApks.Kind.PHONE;
+            serveApkFile(client, out, method, own);
             return;
         }
 
@@ -476,6 +478,7 @@ public final class CarReceiverServer {
                 writeJsonError(out, "400 Bad Request", "Invalid YouTube URL");
                 return;
             }
+            final boolean queueOnly = bodyJson.optBoolean("queueOnly", false);
             final long startPosMs = Math.max(0L, bodyJson.optLong("positionMs", 0L));
             final boolean playWhenReady = bodyJson.optBoolean("playWhenReady", true);
             final Boolean audioOnlyOverride = bodyJson.has("audioOnly")
@@ -486,13 +489,13 @@ public final class CarReceiverServer {
                     ? (float) bodyJson.optDouble("speed", 1.0) : null;
 
             boolean ok = runOnMainSync(() -> {
-                service.loadAndPlayWithState(
+                service.loadAndPlayWithMode(
                         validUrl,
                         startPosMs,
                         playWhenReady,
                         audioOnlyOverride,
                         repeatOneOverride,
-                        speedOverride);
+                        speedOverride, queueOnly);
                 if (!service.isAudioOnly()) {
                     Intent bringUp = new Intent(service, MainActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -707,8 +710,7 @@ public final class CarReceiverServer {
                 if (current == null) return false;
                 long posMs = player != null ? Math.max(0L, player.getCurrentPosition()) : 0L;
                 boolean wasPlaying = player != null && player.isPlaying();
-                service.loadAndPlayWithState(
-                        current.item.url, posMs, wasPlaying, null, null, null);
+                service.reloadVideoWithState(current.item.url, posMs, wasPlaying);
                 return true;
             }
             case "queue_move":
@@ -942,21 +944,15 @@ public final class CarReceiverServer {
                     : new JSONArray());
 
             obj.put("version", resolveVersionName());
-            File selfApk = resolveApkFile(service.getPackageName());
-            double sizeMb = selfApk != null ? selfApk.length() / (1024.0 * 1024.0) : 0.0;
-            obj.put("apkSizeMb", Math.round(sizeMb * 10.0) / 10.0);
-
-            File mobileApk = resolveApkFile(PKG_MOBILE);
-            File tvApk = resolveApkFile(PKG_TV);
-            obj.put("hostVariant", PKG_TV.equals(service.getPackageName()) ? "tv" : "mobile");
-            obj.put("mobileApkAvailable", mobileApk != null);
-            obj.put("mobileApkSizeMb", mobileApk != null
-                    ? Math.round((mobileApk.length() / (1024.0 * 1024.0)) * 10.0) / 10.0 : 0.0);
-            obj.put("mobileApkVersion", mobileApk != null ? resolveVersionName(PKG_MOBILE) : "");
-            obj.put("tvApkAvailable", tvApk != null);
-            obj.put("tvApkSizeMb", tvApk != null
-                    ? Math.round((tvApk.length() / (1024.0 * 1024.0)) * 10.0) / 10.0 : 0.0);
-            obj.put("tvApkVersion", tvApk != null ? resolveVersionName(PKG_TV) : "");
+            BundledApks.Kind own = PKG_TV.equals(service.getPackageName()) ? BundledApks.Kind.TV : BundledApks.Kind.PHONE;
+            obj.put("apkSizeMb", installerSize(own));
+            obj.put("hostVariant", own == BundledApks.Kind.TV ? "tv" : "mobile");
+            obj.put("mobileApkAvailable", installers.has(BundledApks.Kind.PHONE));
+            obj.put("mobileApkSizeMb", installerSize(BundledApks.Kind.PHONE));
+            obj.put("mobileApkVersion", installers.version(BundledApks.Kind.PHONE));
+            obj.put("tvApkAvailable", installers.has(BundledApks.Kind.TV));
+            obj.put("tvApkSizeMb", installerSize(BundledApks.Kind.TV));
+            obj.put("tvApkVersion", installers.version(BundledApks.Kind.TV));
             return obj;
         }, new JSONObject());
     }
@@ -965,14 +961,14 @@ public final class CarReceiverServer {
             @NonNull Socket client,
             @NonNull OutputStream out,
             @NonNull String method,
-            @Nullable File apkFile,
-            @NonNull String filename) throws IOException {
-        if (apkFile == null || !apkFile.isFile() || !apkFile.canRead()) {
-            writeText(out, "404 Not Found", "text/plain; charset=utf-8", "APK not found");
+            @NonNull BundledApks.Kind kind) throws IOException {
+        long len = installers.length(kind);
+        if (len == 0L) {
+            writeText(out, "404 Not Found", "text/plain; charset=utf-8", "This build does not bundle this installer.");
             return;
         }
         client.setSoTimeout(30000);
-        long len = apkFile.length();
+        String filename = kind.fileName;
         String headers = "HTTP/1.1 200 OK\r\n"
                 + "Content-Type: application/vnd.android.package-archive\r\n"
                 + "Content-Disposition: attachment; filename=\"" + filename + "\"\r\n"
@@ -982,7 +978,7 @@ public final class CarReceiverServer {
                 + "Connection: close\r\n\r\n";
         out.write(headers.getBytes(StandardCharsets.US_ASCII));
         if ("GET".equals(method)) {
-            try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(apkFile), 65536)) {
+            try (BufferedInputStream bis = new BufferedInputStream(installers.open(kind), 65536)) {
                 byte[] buf = new byte[65536];
                 int read;
                 while ((read = bis.read(buf)) != -1) {
@@ -993,17 +989,8 @@ public final class CarReceiverServer {
         out.flush();
     }
 
-    @Nullable
-    private File resolveApkFile(@NonNull String pkgName) {
-        try {
-            String src = pkgName.equals(service.getPackageName())
-                    ? service.getApplicationInfo().sourceDir
-                    : service.getPackageManager().getApplicationInfo(pkgName, 0).sourceDir;
-            File f = src != null ? new File(src) : null;
-            return (f != null && f.isFile() && f.canRead()) ? f : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
+    private double installerSize(BundledApks.Kind kind) {
+        return Math.round((installers.length(kind) / (1024.0 * 1024.0)) * 10.0) / 10.0;
     }
 
     @NonNull

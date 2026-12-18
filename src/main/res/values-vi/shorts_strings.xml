@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tp_shorts_swipe_hint">Vuốt lên để xem tiếp • Vuốt xuống để quay lại</string>
+    <string name="tp_shorts_dpad_hint">↓ Video tiếp theo • ↑ Video trước</string>
+    <string name="tp_shorts_position">Shorts %1$d/%2$d</string>
+    <string name="tp_shorts_start">Video ngắn đầu tiên</string>
+    <string name="tp_shorts_end">Bạn đã xem đến cuối danh sách Shorts đã tải</string>
+    <string name="tp_shorts_loading">Đang tìm thêm Shorts…</string>
+</resources>

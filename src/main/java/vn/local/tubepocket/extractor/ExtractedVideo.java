@@ -130,6 +130,14 @@ public final class ExtractedVideo {
     @NonNull public final List<SubtitleOption> subtitles;
     @NonNull public final List<AudioTrackOption> audioTracks;
     public final boolean ageRestricted;
+    private List<QualityOption> offlineVideoChoices = List.of();
+    public List<QualityOption> getOfflineVideoChoices() { return offlineVideoChoices; }
+
+    ExtractedVideo withOfflineVideoChoices(List<QualityOption> options) {
+        offlineVideoChoices = List.copyOf(options);
+        return this;
+    }
+
     private volatile long likeCount;
     private volatile long dislikeCount;
     private volatile boolean votesLoaded;

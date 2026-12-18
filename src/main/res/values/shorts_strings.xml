@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tp_shorts_swipe_hint">Swipe up for next • Swipe down for previous</string>
+    <string name="tp_shorts_dpad_hint">↓ Next short • ↑ Previous short</string>
+    <string name="tp_shorts_position">Shorts %1$d of %2$d</string>
+    <string name="tp_shorts_start">First short</string>
+    <string name="tp_shorts_end">You’re at the end of the loaded Shorts</string>
+    <string name="tp_shorts_loading">Looking for more Shorts…</string>
+</resources>

@@ -3,9 +3,9 @@
     <style name="Theme.TubePocket" parent="Theme.MaterialComponents.NoActionBar">
         <item name="colorPrimary">@color/tp_accent</item>
         <item name="colorPrimaryVariant">@color/tp_accent</item>
-        <item name="colorOnPrimary">@color/tp_text_primary</item>
+        <item name="colorOnPrimary">@color/tp_on_accent</item>
         <item name="colorSecondary">@color/tp_accent</item>
-        <item name="colorOnSecondary">@color/tp_text_primary</item>
+        <item name="colorOnSecondary">@color/tp_on_accent</item>
         <item name="colorSurface">@color/tp_surface</item>
         <item name="colorOnSurface">@color/tp_text_primary</item>
         <item name="android:colorBackground">@color/tp_bg</item>

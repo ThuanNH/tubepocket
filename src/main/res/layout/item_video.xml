@@ -1,103 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="8dp">
-
-    <FrameLayout
-        android:layout_width="136dp"
-        android:layout_height="76dp"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:layout_marginHorizontal="8dp"
+    android:layout_marginBottom="16dp" android:background="@drawable/tp_video_card"
+    android:clipToOutline="true" android:clickable="true" android:focusable="true"
+    android:foreground="?attr/selectableItemBackground">
+    <vn.local.tubepocket.ui.ThumbnailFrame
+        android:layout_width="match_parent" android:layout_height="wrap_content"
         android:background="@color/tp_surface_elevated">
-
-        <ImageView
-            android:id="@+id/item_thumbnail"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="Thumbnail"
+        <ImageView android:id="@+id/item_thumbnail" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:importantForAccessibility="no"
             android:scaleType="centerCrop" />
-
-        <TextView
-            android:id="@+id/item_duration"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom|end"
-            android:layout_margin="4dp"
-            android:background="#CC000000"
-            android:paddingHorizontal="5dp"
-            android:paddingVertical="1dp"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/item_age_badge"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
-            android:layout_margin="4dp"
-            android:background="#D9B71C1C"
-            android:paddingHorizontal="5dp"
-            android:paddingVertical="1dp"
-            android:text="18+"
-            android:textColor="#FFFFFF"
-            android:textSize="10sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-    </FrameLayout>
-
-    <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
-
-        <TextView
-            android:id="@+id/item_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/tp_text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/item_uploader"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/tp_text_secondary"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/item_stats"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/tp_text_secondary"
-            android:textSize="11sp" />
+        <TextView android:id="@+id/item_duration" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="bottom|end"
+            android:layout_margin="9dp" android:background="@drawable/bg_duration"
+            android:paddingHorizontal="7dp" android:paddingVertical="3dp" android:textColor="#FFFFFF"
+            android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/item_age_badge" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="top|start"
+            android:layout_margin="9dp" android:background="#AA9F1A24" android:paddingHorizontal="6dp"
+            android:paddingVertical="3dp" android:text="18+" android:textColor="#FFFFFF"
+            android:textSize="12sp" android:textStyle="bold" android:visibility="gone" />
+    </vn.local.tubepocket.ui.ThumbnailFrame>
+    <TextView android:id="@+id/item_title" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="10dp"
+        android:layout_marginHorizontal="14dp" android:maxLines="2" android:minLines="2"
+        android:ellipsize="end" android:textColor="@color/tp_text_primary"
+        android:fontFamily="sans-serif-medium" android:textSize="17sp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:paddingStart="14dp" android:paddingEnd="6dp" android:paddingBottom="2dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/item_uploader" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1"
+                android:textColor="@color/tp_text_secondary" android:textSize="13sp" />
+            <TextView android:id="@+id/item_stats" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minLines="1" android:maxLines="2"
+                android:ellipsize="end" android:textColor="@color/tp_text_secondary" android:textSize="12sp" />
+        </LinearLayout>
+        <com.google.android.material.button.MaterialButton android:id="@+id/item_action"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content" android:layout_height="48dp" android:minWidth="52dp"
+            android:paddingHorizontal="8dp" android:text="@string/tp_add_queue_short" android:textAllCaps="false"
+            android:textColor="@color/tp_accent" android:textSize="14sp" />
     </LinearLayout>
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/item_action"
-        style="@style/Widget.MaterialComponents.Button.TextButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:minWidth="48dp"
-        android:paddingHorizontal="8dp"
-        android:text="+ Queue"
-        android:textAllCaps="false"
-        android:textColor="@color/tp_accent"
-        android:textSize="12sp" />
-
 </LinearLayout>

@@ -274,8 +274,13 @@ public final class CarRemoteClient {
             int port,
             @NonNull String videoUrl,
             @NonNull Callback<Boolean> callback) {
+        sendPlay(host, port, videoUrl, false, callback);
+    }
+
+    public static void sendPlay(@NonNull String host, int port, @NonNull String videoUrl,
+            boolean queueOnly, @NonNull Callback<Boolean> callback) {
         try {
-            String json = new JSONObject().put("url", videoUrl).toString();
+            String json = new JSONObject().put("url", videoUrl).put("queueOnly", queueOnly).toString();
             postJsonAsync(host, port, "/api/play", json, callback);
         } catch (Throwable e) {
             MAIN.post(() -> callback.onError("Invalid URL"));

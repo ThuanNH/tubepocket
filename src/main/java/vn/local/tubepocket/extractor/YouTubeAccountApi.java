@@ -55,8 +55,16 @@ public final class YouTubeAccountApi {
             Pattern.compile("\"INNERTUBE_CLIENT_VERSION\"\\s*:\\s*\"([0-9.]+)\"");
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
 
-    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(2);
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ExecutorService FEED_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ExecutorService PLAYLISTS_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final class Requests {
+        static final OkHttpClient SEARCH = OkHttpDownloader.getInstance().getClient()
+                .newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build();
+        static final OkHttpClient CLIENT_VERSION = OkHttpDownloader.getInstance().getClient()
+                .newBuilder().callTimeout(3, java.util.concurrent.TimeUnit.SECONDS).build();
+    }
     private static final ClientVersionCache WEB_VERSION_CACHE =
             new ClientVersionCache("WEB", "https://www.youtube.com/?hl=en", WEB_UA);
     private static final ClientVersionCache MWEB_VERSION_CACHE =
@@ -116,7 +124,7 @@ public final class YouTubeAccountApi {
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .get()
                 .build();
-        OkHttpClient http = OkHttpDownloader.getInstance().getClient();
+        OkHttpClient http = Requests.CLIENT_VERSION;
         try (Response resp = http.newCall(req).execute()) {
             ResponseBody body = resp.body();
             if (!resp.isSuccessful() || body == null) return null;
@@ -144,10 +152,17 @@ public final class YouTubeAccountApi {
     public static final class HomeResult {
         @NonNull public final String sourceLabel;
         @NonNull public final List<VideoItem> videos;
+        @NonNull public final List<VideoItem> shorts;
+        @Nullable public final String nextToken;
+        @Nullable public final String visitorData;
 
-        public HomeResult(@NonNull String sourceLabel, @NonNull List<VideoItem> videos) {
+        public HomeResult(@NonNull String sourceLabel, @NonNull List<VideoItem> videos,
+                @NonNull List<VideoItem> shorts, @Nullable String nextToken, @Nullable String visitorData) {
             this.sourceLabel = sourceLabel;
             this.videos = Collections.unmodifiableList(videos);
+            this.shorts = Collections.unmodifiableList(shorts);
+            this.nextToken = nextToken;
+            this.visitorData = visitorData;
         }
     }
 
@@ -174,7 +189,7 @@ public final class YouTubeAccountApi {
     public static void fetchMyPlaylists(
             @NonNull OAuthStore store,
             @NonNull Callback<List<PlaylistItem>> callback) {
-        EXECUTOR.execute(() -> {
+        PLAYLISTS_EXECUTOR.execute(() -> {
             try {
                 List<PlaylistItem> list = fetchMyPlaylistsCookieSync(store);
                 MAIN.post(() -> callback.onSuccess(list));
@@ -188,7 +203,7 @@ public final class YouTubeAccountApi {
             @NonNull OAuthStore store,
             @NonNull String playlistId,
             @NonNull Callback<List<VideoItem>> callback) {
-        EXECUTOR.execute(() -> {
+        PLAYLISTS_EXECUTOR.execute(() -> {
             try {
                 List<VideoItem> videos = fetchPlaylistVideosCookieSync(store, playlistId);
                 MAIN.post(() -> callback.onSuccess(videos));
@@ -201,7 +216,7 @@ public final class YouTubeAccountApi {
     public static void fetchHomeRecommendations(
             @NonNull OAuthStore store,
             @NonNull Callback<HomeResult> callback) {
-        EXECUTOR.execute(() -> {
+        FEED_EXECUTOR.execute(() -> {
             try {
                 HomeResult result = fetchHomeCookieSync(store);
                 MAIN.post(() -> callback.onSuccess(result));
@@ -209,6 +224,130 @@ public final class YouTubeAccountApi {
                 MAIN.post(() -> callback.onError(error));
             }
         });
+    }
+
+    public static void fetchMoreHome(
+            @NonNull OAuthStore store, @NonNull HomeResult cursor,
+            @NonNull Callback<HomeResult> callback) {
+        FEED_EXECUTOR.execute(() -> {
+            try {
+                if (cursor.nextToken == null) throw new IllegalArgumentException("No continuation");
+                JSONObject body = new JSONObject().put("continuation", cursor.nextToken);
+                JSONObject response = postWebInnerTube(store, INNERTUBE_BROWSE, body, cursor.visitorData);
+                HomeResult result = parseHomePage(response, cursor.sourceLabel, cursor.visitorData);
+                MAIN.post(() -> callback.onSuccess(result));
+            } catch (Throwable error) {
+                MAIN.post(() -> callback.onError(error));
+            }
+        });
+    }
+
+    @NonNull
+    static HomeResult parseHomePage(@NonNull JSONObject root, @NonNull String label,
+                                    @Nullable String priorVisitor) {
+        Map<String, VideoItem> videos = new LinkedHashMap<>();
+        Map<String, VideoItem> shorts = new LinkedHashMap<>();
+        String[] next = {null};
+        collectHomeItems(root, videos, shorts, next, true);
+        JSONObject context = root.optJSONObject("responseContext");
+        String visitor = context == null ? "" : context.optString("visitorData", "");
+        return new HomeResult(label, new ArrayList<>(videos.values()),
+                new ArrayList<>(shorts.values()), next[0], visitor.isEmpty() ? priorVisitor : visitor);
+    }
+
+    private static void collectHomeItems(Object node, Map<String, VideoItem> videos,
+            Map<String, VideoItem> shorts, String[] next, boolean acceptContinuation) {
+        if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                collectHomeItems(arr.opt(i), videos, shorts, next, acceptContinuation);
+            }
+        } else if (node instanceof JSONObject obj) {
+            JSONArray keys = obj.names();
+            if (keys == null) return;
+            for (int i = 0; i < keys.length(); i++) {
+                String key = keys.optString(i);
+                JSONObject item = obj.optJSONObject(key);
+                switch (key) {
+                    case "adSlotRenderer", "promotedSparklesWebRenderer", "inFeedAdLayoutRenderer",
+                            "searchPyvRenderer", "displayAdRenderer", "menu", "header",
+                            "frameworkUpdates", "responseContext" -> { }
+                    case "continuationItemRenderer" -> {
+                        if (acceptContinuation && item != null) {
+                            String token = findCommandString(item, "continuationCommand", "token", 6);
+                            if (token != null) next[0] = token;
+                        }
+                    }
+                    case "shortsLockupViewModel", "reelItemRenderer", "shortsLockupViewModelV2" -> {
+                        VideoItem shortVideo = parseHomeShort(item);
+                        if (shortVideo != null) shorts.putIfAbsent(shortVideo.url, shortVideo);
+                    }
+                    case "lockupViewModel", "videoRenderer", "gridVideoRenderer", "tileRenderer",
+                            "compactVideoRenderer", "playlistVideoRenderer" -> {
+                        if (item == null) continue;
+                        String reelId = findCommandString(item, "reelWatchEndpoint", "videoId", 7);
+                        VideoItem v = reelId != null ? parseHomeShort(item)
+                                : "lockupViewModel".equals(key) ? parseLockupVideo(item) : parseRenderer(item);
+                        if (v != null) (reelId != null ? shorts : videos).putIfAbsent(v.url, v);
+                    }
+                    case "richShelfRenderer", "reelShelfRenderer", "shelfRenderer",
+                            "horizontalListRenderer" ->
+                            collectHomeItems(obj.opt(key), videos, shorts, next, false);
+                    default -> collectHomeItems(obj.opt(key), videos, shorts, next, acceptContinuation);
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private static String findCommandString(Object node, String commandKey, String valueKey, int depth) {
+        if (depth <= 0) return null;
+        if (node instanceof JSONObject obj) {
+            JSONObject command = obj.optJSONObject(commandKey);
+            String value = command == null ? "" : command.optString(valueKey, "");
+            if (!value.isEmpty()) return value;
+            JSONArray keys = obj.names();
+            if (keys == null) return null;
+            for (int i = 0; i < keys.length(); i++) {
+                String key = keys.optString(i);
+                if ("menu".equals(key)) continue;
+                value = findCommandString(obj.opt(key), commandKey, valueKey, depth - 1);
+                if (value != null) return value;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String value = findCommandString(arr.opt(i), commandKey, valueKey, depth - 1);
+                if (value != null) return value;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static VideoItem parseHomeShort(@Nullable JSONObject item) {
+        if (item == null) return null;
+        String id = item.optString("videoId", "");
+        if (id.isEmpty()) id = findCommandString(item, "reelWatchEndpoint", "videoId", 8);
+        if (id == null || id.isEmpty()) {
+            String entity = item.optString("entityId", "");
+            if (entity.startsWith("shorts-shelf-item-")) id = entity.substring("shorts-shelf-item-".length());
+        }
+        if (id == null || !id.matches("[A-Za-z0-9_-]{11}")) return null;
+        JSONObject overlay = item.optJSONObject("overlayMetadata");
+        JSONObject primary = overlay == null ? null : overlay.optJSONObject("primaryText");
+        String title = primary == null ? "" : primary.optString("content", "");
+        if (title.isEmpty()) title = readTextField(item.optJSONObject("headline"));
+        if (title.isEmpty()) title = readTextField(item.optJSONObject("title"));
+        if (title.isEmpty()) title = "YouTube Short";
+        JSONObject thumbnail = item.optJSONObject("thumbnail");
+        String thumb = pickBestInnerTubeThumb(thumbnail);
+        if (thumb == null && thumbnail != null) {
+            JSONArray sources = thumbnail.optJSONArray("sources");
+            JSONObject source = sources == null ? null : sources.optJSONObject(sources.length() - 1);
+            if (source != null) thumb = source.optString("url", "");
+        }
+        if (thumb == null || thumb.isEmpty()) thumb = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+        if (thumb.startsWith("//")) thumb = "https:" + thumb;
+        return new VideoItem("https://www.youtube.com/shorts/" + id, title, "Shorts", thumb, -1L);
     }
 
     static void collectInnerTubeVideos(
@@ -338,7 +477,7 @@ public final class YouTubeAccountApi {
                 title,
                 uploader,
                 thumb,
-                1L,
+                readCardDuration(contentImage),
                 uploadDate);
     }
 
@@ -379,6 +518,8 @@ public final class YouTubeAccountApi {
         }
 
         long durationSec = parseDurationText(readTextField(r.optJSONObject("lengthText")));
+        if (durationSec < 0 && r.optJSONObject("upcomingEventData") != null) durationSec = -2L;
+        if (durationSec == -1L) durationSec = readCardDuration(r.optJSONArray("thumbnailOverlays"));
         String publishedTime = readTextField(r.optJSONObject("publishedTimeText"));
         return new VideoItem(
                 "https://www.youtube.com/watch?v=" + videoId,
@@ -437,18 +578,12 @@ public final class YouTubeAccountApi {
                 store,
                 INNERTUBE_BROWSE,
                 new JSONObject().put("browseId", "FEwhat_to_watch"));
-        Map<String, VideoItem> byUrl = new LinkedHashMap<>();
-        collectInnerTubeVideos(homeJson, byUrl);
-        if (!byUrl.isEmpty()) {
-            return new HomeResult("Home Recommendations", new ArrayList<>(byUrl.values()));
-        }
+        HomeResult home = parseHomePage(homeJson, "Home Recommendations", null);
+        if (!home.videos.isEmpty() || !home.shorts.isEmpty() || home.nextToken != null) return home;
 
         JSONObject subsJson = postWebInnerTube(
-                store,
-                INNERTUBE_BROWSE,
-                new JSONObject().put("browseId", "FEsubscriptions"));
-        collectInnerTubeVideos(subsJson, byUrl);
-        return new HomeResult("Subscriptions Feed", new ArrayList<>(byUrl.values()));
+                store, INNERTUBE_BROWSE, new JSONObject().put("browseId", "FEsubscriptions"));
+        return parseHomePage(subsJson, "Subscriptions Feed", null);
     }
 
     @NonNull
@@ -513,7 +648,7 @@ public final class YouTubeAccountApi {
                 .post(RequestBody.create(body.toString(), JSON_MEDIA))
                 .build();
 
-        OkHttpClient http = OkHttpDownloader.getInstance().getClient();
+        OkHttpClient http = Requests.SEARCH;
         try (Response resp = http.newCall(req).execute()) {
             ResponseBody respBody = resp.body();
             String raw = respBody != null ? respBody.string() : "{}";
@@ -531,6 +666,13 @@ public final class YouTubeAccountApi {
             @NonNull OAuthStore store,
             @NonNull String url,
             @NonNull JSONObject extraBody) throws IOException, JSONException {
+        return postWebInnerTube(store, url, extraBody, null);
+    }
+
+    @NonNull
+    private static JSONObject postWebInnerTube(
+            @NonNull OAuthStore store, @NonNull String url,
+            @NonNull JSONObject extraBody, @Nullable String visitorData) throws IOException, JSONException {
         String cookie = store.getCookieHeader();
         String sapisid = store.getSapisid();
         if (cookie == null || cookie.isEmpty() || sapisid == null || sapisid.isEmpty()) {
@@ -542,6 +684,7 @@ public final class YouTubeAccountApi {
                 .put("clientVersion", getWebClientVersion())
                 .put("hl", "en")
                 .put("gl", "US");
+        if (visitorData != null && !visitorData.isEmpty()) client.put("visitorData", visitorData);
         JSONObject body = new JSONObject()
                 .put("context", new JSONObject().put("client", client));
         JSONArray extraNames = extraBody.names();
@@ -734,17 +877,41 @@ public final class YouTubeAccountApi {
         });
     }
 
-    private static long parseDurationText(@NonNull String text) {
-        if (text.isEmpty() || !text.contains(":")) return 0L;
-        try {
-            String[] parts = text.trim().split(":");
-            long total = 0L;
-            for (String part : parts) {
-                total = total * 60L + Long.parseLong(part.trim());
+    private static long readCardDuration(@Nullable Object node) {
+        if (node instanceof JSONObject obj) {
+            String style = obj.optString("style", "");
+            if ("LIVE".equalsIgnoreCase(style)) return 0L;
+            if ("UPCOMING".equalsIgnoreCase(style)) return -2L;
+            for (String field : new String[]{"text", "content"}) {
+                Object raw = obj.opt(field);
+                if (raw instanceof String s) {
+                    long parsed = parseDurationText(s);
+                    if (parsed > 0) return parsed;
+                }
             }
-            return total;
+            JSONArray keys = obj.names();
+            if (keys != null) for (int i = 0; i < keys.length(); i++) {
+                long parsed = readCardDuration(obj.opt(keys.optString(i)));
+                if (parsed != -1L) return parsed;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                long parsed = readCardDuration(arr.opt(i));
+                if (parsed != -1L) return parsed;
+            }
+        }
+        return -1L;
+    }
+
+    private static long parseDurationText(@NonNull String text) {
+        String value = text.trim();
+        if (!value.matches("[0-9]{1,3}:[0-9]{2}(:[0-9]{2})?")) return -1L;
+        try {
+            long total = 0L;
+            for (String part : value.split(":")) total = total * 60L + Long.parseLong(part);
+            return total > 0 ? total : -1L;
         } catch (NumberFormatException ignored) {
-            return 0L;
+            return -1L;
         }
     }
 }

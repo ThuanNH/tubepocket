@@ -51,7 +51,10 @@ public final class VideoItem {
 
     @NonNull
     public String formattedDuration() {
-        if (durationSeconds <= 0) return "LIVE";
+        if (url.contains("/shorts/")) return "SHORTS";
+        if (durationSeconds == -2) return "UPCOMING";
+        if (durationSeconds < 0) return "";
+        if (durationSeconds == 0) return "LIVE";
         long hours = durationSeconds / 3600;
         long minutes = (durationSeconds % 3600) / 60;
         long seconds = durationSeconds % 60;

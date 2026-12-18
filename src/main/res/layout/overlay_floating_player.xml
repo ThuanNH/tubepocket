@@ -38,7 +38,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Audio Only"
+                android:text="@string/tp_audio_only"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -49,7 +49,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Audio Only • Screen-off OK"
+                android:text="@string/tp_audio_screen_off"
                 android:textColor="#6EE7B7"
                 android:textSize="10sp" />
         </LinearLayout>
@@ -59,7 +59,7 @@
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Rewind 10s"
+            android:contentDescription="@string/tp_seek_back_10"
             android:padding="4dp"
             android:src="@android:drawable/ic_media_rew"
             app:tint="#FFFFFF" />
@@ -69,7 +69,7 @@
             android:layout_width="32dp"
             android:layout_height="32dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Play or Pause"
+            android:contentDescription="@string/tp_play_pause"
             android:padding="4dp"
             android:src="@android:drawable/ic_media_pause"
             app:tint="#FFFFFF" />
@@ -79,7 +79,7 @@
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Forward 10s"
+            android:contentDescription="@string/tp_seek_forward_10"
             android:padding="4dp"
             android:src="@android:drawable/ic_media_ff"
             app:tint="#FFFFFF" />
@@ -91,11 +91,11 @@
             android:layout_marginStart="4dp"
             android:background="#33FF4E45"
             android:clickable="true"
-            android:contentDescription="Back to video"
+            android:contentDescription="@string/tp_back_to_video"
             android:focusable="true"
             android:paddingHorizontal="7dp"
             android:paddingVertical="4dp"
-            android:text="Video"
+            android:text="@string/tp_video"
             android:textColor="#FF6B6B"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -105,7 +105,7 @@
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Expand"
+            android:contentDescription="@string/tp_expand"
             android:padding="5dp"
             android:src="@android:drawable/ic_menu_crop"
             app:tint="#FFFFFF" />
@@ -115,7 +115,7 @@
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Close"
+            android:contentDescription="@string/tp_close"
             android:padding="5dp"
             android:src="@android:drawable/ic_menu_close_clear_cancel"
             app:tint="#FFFFFF" />
@@ -143,11 +143,11 @@
                 android:layout_marginEnd="4dp"
                 android:background="#990F1115"
                 android:clickable="true"
-                android:contentDescription="Audio only"
+                android:contentDescription="@string/tp_audio_only"
                 android:focusable="true"
                 android:gravity="center"
                 android:paddingHorizontal="7dp"
-                android:text="Audio"
+                android:text="@string/tp_audio"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -157,7 +157,7 @@
                 android:layout_width="32dp"
                 android:layout_height="32dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Expand"
+                android:contentDescription="@string/tp_expand"
                 android:padding="6dp"
                 android:src="@android:drawable/ic_menu_crop"
                 app:tint="#FFFFFF" />
@@ -167,7 +167,7 @@
                 android:layout_width="32dp"
                 android:layout_height="32dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Close"
+                android:contentDescription="@string/tp_close"
                 android:padding="6dp"
                 android:src="@android:drawable/ic_menu_close_clear_cancel"
                 app:tint="#FFFFFF" />
@@ -185,7 +185,7 @@
                 android:layout_width="38dp"
                 android:layout_height="38dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Rewind 10s"
+                android:contentDescription="@string/tp_seek_back_10"
                 android:src="@android:drawable/ic_media_rew"
                 app:tint="#FFFFFF" />
 
@@ -195,7 +195,7 @@
                 android:layout_height="46dp"
                 android:layout_marginHorizontal="8dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Play or Pause"
+                android:contentDescription="@string/tp_play_pause"
                 android:src="@android:drawable/ic_media_pause"
                 app:tint="#FFFFFF" />
 
@@ -204,7 +204,7 @@
                 android:layout_width="38dp"
                 android:layout_height="38dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Forward 10s"
+                android:contentDescription="@string/tp_seek_forward_10"
                 android:src="@android:drawable/ic_media_ff"
                 app:tint="#FFFFFF" />
         </LinearLayout>
@@ -215,7 +215,7 @@
         android:layout_width="28dp"
         android:layout_height="28dp"
         android:layout_gravity="bottom|end"
-        android:contentDescription="Resize mini player"
+        android:contentDescription="@string/tp_resize_mini"
         android:padding="4dp"
         android:src="@drawable/ic_resize_corner" />
 

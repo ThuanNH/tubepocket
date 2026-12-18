@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/mobile_playback_controls"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:elevation="2dp"
+    android:visibility="gone">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_gravity="top"
+        android:gravity="center_vertical"
+        android:background="@drawable/tp_phone_scrim_top"
+        android:orientation="horizontal"
+        android:paddingHorizontal="4dp">
+            <ImageButton
+                android:id="@+id/tp_phone_dismiss"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_phone_close_video"
+                android:src="@drawable/tp_phone_down" />
+        <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <ImageButton
+                android:id="@+id/tp_phone_cc"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_captions"
+                android:src="@drawable/tp_phone_cc" />
+            <ImageButton
+                android:id="@+id/tp_phone_download_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_download_for_offline"
+                android:src="@drawable/tp_phone_download"
+                android:visibility="gone" />
+            <ImageButton
+                android:id="@+id/tp_player_options"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_more_options"
+                android:src="@drawable/tp_phone_settings" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="horizontal">
+            <ImageButton
+                android:id="@+id/tp_phone_prev"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_phone_previous"
+                android:src="@drawable/tp_phone_prev" />
+            <ImageButton
+                android:id="@+id/tp_phone_rew"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_seek_back_10"
+                android:src="@drawable/tp_phone_rewind" />
+            <ImageButton
+                android:id="@+id/tp_phone_play_pause"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_play"
+                android:src="@drawable/tp_phone_play" />
+            <ImageButton
+                android:id="@+id/tp_phone_ffwd"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_seek_forward_10"
+                android:src="@drawable/tp_phone_forward" />
+            <ImageButton
+                android:id="@+id/tp_phone_next"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_phone_next"
+                android:src="@drawable/tp_phone_next" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/tp_phone_scrim_bottom"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="4dp">
+        <TextView
+            android:id="@+id/tp_phone_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp" />
+        <SeekBar
+            android:id="@+id/tp_phone_progress"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:contentDescription="@string/tp_phone_position"
+            android:max="1000"
+            android:progressTint="#27D0A5"
+            android:thumbTint="#27D0A5" />
+            <ImageButton
+                android:id="@+id/tp_player_fullscreen"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:background="@drawable/tp_phone_control_bg"
+                android:scaleType="center"
+                android:contentDescription="@string/tp_full_screen"
+                android:src="@drawable/tp_phone_full" />
+    </LinearLayout>
+</FrameLayout>

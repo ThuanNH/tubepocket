@@ -17,7 +17,7 @@
             android:id="@+id/playlist_thumbnail"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:contentDescription="Playlist thumbnail"
+            android:contentDescription="@string/tp_playlist_thumbnail"
             android:scaleType="centerCrop" />
 
         <TextView
@@ -28,7 +28,7 @@
             android:background="#CC000000"
             android:paddingHorizontal="6dp"
             android:paddingVertical="1dp"
-            android:text="LIST"
+            android:text="@string/tp_playlist"
             android:textColor="#FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />

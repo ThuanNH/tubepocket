@@ -44,6 +44,13 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
         if (items.equals(newItems) && this.actionLabel.equals(actionLabel)) {
             return;
         }
+        int oldCount = this.items.size();
+        if (newItems.size() > oldCount && this.actionLabel.equals(actionLabel)
+                && newItems.subList(0, oldCount).equals(this.items)) {
+            this.items.addAll(newItems.subList(oldCount, newItems.size()));
+            notifyItemRangeInserted(oldCount, newItems.size() - oldCount);
+            return;
+        }
         this.items.clear();
         this.items.addAll(newItems);
         this.actionLabel = actionLabel;
@@ -114,7 +121,9 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
         VideoItem item = items.get(position);
         bindTitle(holder, item);
         holder.uploader.setText(item.uploader);
-        holder.duration.setText(item.formattedDuration());
+        String duration = item.formattedDuration();
+        holder.duration.setText(duration);
+        holder.duration.setVisibility(duration.isEmpty() ? View.GONE : View.VISIBLE);
         holder.action.setText(actionLabel);
         bindStats(holder, item);
 
@@ -129,6 +138,7 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
             return true;
         });
         holder.action.setOnClickListener(v -> listener.onActionClick(item));
+        if (holder.itemView.isAttachedToWindow()) scheduleVisibleVotes(holder);
     }
 
     private void bindTitle(@NonNull Holder holder, @NonNull VideoItem item) {
@@ -153,42 +163,71 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
         YouTubeRepository.VideoStats cached = YouTubeRepository.getCachedStats(videoId);
         String date = (cached != null && cached.uploadDateTime != null)
                 ? cached.uploadDateTime : item.uploadDateText;
-        String likes = formatStatValue(
-                cached != null ? cached.likes : -1L,
-                cached != null && cached.dislikesChecked,
-                "👍 ");
-        String dislikes = formatStatValue(
-                cached != null ? cached.dislikes : -1L,
-                cached != null && cached.dislikesChecked,
-                "👎 ");
-
         List<String> parts = new ArrayList<>(3);
-        if (date != null && !date.isEmpty()) {
-            parts.add(date);
+        if (date != null && !date.isEmpty()) parts.add(date);
+        if (cached != null && cached.likes >= 0) {
+            parts.add(ExtractedVideo.formatCompactCount(cached.likes) + " likes");
         }
-        parts.add(likes);
-        parts.add(dislikes);
+        if (cached != null && cached.dislikes >= 0) {
+            parts.add(ExtractedVideo.formatCompactCount(cached.dislikes) + " dislikes");
+        }
         holder.stats.setText(String.join(" • ", parts));
         holder.ageBadge.setVisibility(
                 cached != null && cached.ageRestricted ? View.VISIBLE : View.GONE);
 
-        if (videoId != null && (cached == null || !cached.dislikesChecked)) {
-            YouTubeRepository.fetchVotesForList(videoId, () -> notifyVideoIdUpdated(videoId));
+    }
+
+    @Override
+    public void onViewAttachedToWindow(@NonNull Holder holder) {
+        super.onViewAttachedToWindow(holder);
+        scheduleVisibleVotes(holder);
+    }
+
+    @Override
+    public void onViewDetachedFromWindow(@NonNull Holder holder) {
+        cancelVisibleVotes(holder);
+        super.onViewDetachedFromWindow(holder);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull Holder holder) {
+        cancelVisibleVotes(holder);
+        super.onViewRecycled(holder);
+    }
+
+    private void cancelVisibleVotes(@NonNull Holder holder) {
+        if (holder.pendingVotes != null) {
+            holder.itemView.removeCallbacks(holder.pendingVotes);
+            holder.pendingVotes = null;
         }
     }
 
-    @NonNull
-    private static String formatStatValue(long count, boolean resolved, @NonNull String prefix) {
-        if (count >= 0) return prefix + ExtractedVideo.formatCompactCount(count);
-        return resolved ? prefix + "—" : prefix + "…";
+    private void scheduleVisibleVotes(@NonNull Holder holder) {
+        cancelVisibleVotes(holder);
+        holder.pendingVotes = () -> {
+            holder.pendingVotes = null;
+            if (!holder.itemView.isAttachedToWindow() || !holder.itemView.isShown()
+                    || holder.itemView.getWindowVisibility() != View.VISIBLE) return;
+            int position = holder.getBindingAdapterPosition();
+            if (position == RecyclerView.NO_POSITION || position >= items.size()) return;
+            String id = items.get(position).extractVideoId();
+            if (id == null) return;
+            YouTubeRepository.VideoStats cached = YouTubeRepository.getCachedStats(id);
+            if (cached == null || !cached.dislikesChecked) {
+                YouTubeRepository.fetchVotesForList(id, () -> notifyVideoIdUpdated(id));
+            }
+        };
+        holder.itemView.postDelayed(holder.pendingVotes, 240L);
     }
 
+    @NonNull
     @Override
     public int getItemCount() {
         return items.size();
     }
 
     static final class Holder extends RecyclerView.ViewHolder {
+        @Nullable Runnable pendingVotes;
         final ImageView thumbnail;
         final TextView duration;
         final TextView title;

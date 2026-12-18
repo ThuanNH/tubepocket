@@ -126,9 +126,22 @@ public final class YouTubeRepository {
             "https?://(?:(?:www|m|music)\\.)?youtube\\.com/playlist\\?[^\\s]*list=[\\w-]+[^\\s]*",
             Pattern.CASE_INSENSITIVE);
 
-    private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(2);
-    private static final ThreadPoolExecutor RYD_LIST_EXECUTOR =
-            newSingleDaemonExecutor("tp-ryd-list");
+    private static final ExecutorService PLAYLIST_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ThreadPoolExecutor VIDEO_EXECUTOR = newLatestContentWorker("tp-video", 2);
+    private static final ThreadPoolExecutor SEARCH_EXECUTOR = newLatestContentWorker("tp-search", 1);
+
+    private static ThreadPoolExecutor newLatestContentWorker(String name, int parallelism) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(parallelism, parallelism,
+                30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(1), task -> {
+                    Thread thread = new Thread(task, name);
+                    thread.setDaemon(true);
+                    return thread;
+                }, new ThreadPoolExecutor.DiscardOldestPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+    private static final ThreadPoolExecutor RYD_LIST_EXECUTOR = VoteWork.list();
+    private static final ThreadPoolExecutor RYD_PLAYER_EXECUTOR = VoteWork.currentVideo();
     private static final ThreadPoolExecutor TITLE_TRANS_EXECUTOR =
             newSingleDaemonExecutor("tp-title-trans");
 
@@ -187,6 +200,7 @@ public final class YouTubeRepository {
             .newBuilder()
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
             .build();
 
     public static void initAuth(@Nullable OAuthStore store) {
@@ -218,7 +232,7 @@ public final class YouTubeRepository {
     }
 
     public static void loadVideo(@NonNull String url, @NonNull Callback<ExtractedVideo> callback) {
-        EXECUTOR.execute(() -> {
+        VIDEO_EXECUTOR.execute(() -> {
             try {
                 StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, url);
                 ExtractedVideo extracted = mapStreamInfo(info, url);
@@ -260,7 +274,7 @@ public final class YouTubeRepository {
     }
 
     public static void search(@NonNull String query, @NonNull Callback<List<VideoItem>> callback) {
-        EXECUTOR.execute(() -> {
+        SEARCH_EXECUTOR.execute(() -> {
             Throwable primaryError = null;
             try {
                 List<VideoItem> direct = YouTubeAccountApi.searchInnerTubeSync(query);
@@ -294,7 +308,7 @@ public final class YouTubeRepository {
     public static void loadPlaylist(
             @NonNull String url,
             @NonNull Callback<PublicPlaylistResult> callback) {
-        EXECUTOR.execute(() -> {
+        PLAYLIST_EXECUTOR.execute(() -> {
             try {
                 PlaylistInfo info = PlaylistInfo.getInfo(ServiceList.YouTube, url);
                 String title = nonEmpty(info.getName(), "YouTube Playlist");
@@ -361,6 +375,7 @@ public final class YouTubeRepository {
             return Integer.compare(aBr, bBr);
         });
 
+        Map<String, ExtractedVideo.QualityOption> offlineMuxed = new LinkedHashMap<>();
         for (VideoStream vs : candidates) {
             if (vs == null || vs.getDeliveryMethod() != DeliveryMethod.PROGRESSIVE_HTTP) continue;
             String videoUrl = vs.getContent();
@@ -372,8 +387,13 @@ public final class YouTubeRepository {
             int height = vs.getHeight();
             int width = vs.getWidth();
             String res = nonEmpty(vs.getResolution(), height > 0 ? height + "p" : "Video");
-            String label = vs.getFps() > 30 ? res + vs.getFps() : res;
+            String label = vs.getFps() > 30 && res.matches("\\d+p") ? res + vs.getFps() : res;
 
+            if (!needsAudio && vs.getFormat() == MediaFormat.MPEG_4) {
+                offlineMuxed.putIfAbsent(label, new ExtractedVideo.QualityOption(
+                        label, describeVideoCodec(vs), videoUrl, null,
+                        vs.getItagItem(), false, height, width));
+            }
             if (!byLabel.containsKey(label)) {
                 byLabel.put(label, new ExtractedVideo.QualityOption(
                         label,
@@ -428,7 +448,7 @@ public final class YouTubeRepository {
                 related,
                 subtitles,
                 audioTracks,
-                ageRestricted);
+                ageRestricted).withOfflineVideoChoices(new ArrayList<>(offlineMuxed.values()));
     }
 
     @Nullable
@@ -501,9 +521,12 @@ public final class YouTubeRepository {
     }
 
     public static void clearPendingListVotes() {
-        RYD_LIST_EXECUTOR.getQueue().clear();
         synchronized (STATS_CACHE) {
-            IN_FLIGHT_VOTES.clear();
+            List<Runnable> dropped = new ArrayList<>();
+            RYD_LIST_EXECUTOR.getQueue().drainTo(dropped);
+            for (Runnable task : dropped) {
+                if (task instanceof ListVoteRequest request) IN_FLIGHT_VOTES.remove(request.videoId);
+            }
         }
         clearPendingTitleTranslations();
     }
@@ -593,8 +616,18 @@ public final class YouTubeRepository {
             MAIN.post(() -> callback.onSuccess(result));
             return;
         }
-        EXECUTOR.execute(() -> {
+        RYD_PLAYER_EXECUTOR.execute(() -> {
             try {
+                VideoStats now = getCachedStats(videoId);
+                if (now != null && now.dislikesChecked) {
+                    long[] result = new long[]{now.likes, now.dislikes};
+                    MAIN.post(() -> callback.onSuccess(result));
+                    return;
+                }
+                if (System.currentTimeMillis() < rydCooldownUntilMs) {
+                    MAIN.post(() -> callback.onError(new RydHttpException(429)));
+                    return;
+                }
                 long[] result = fetchRydVotesSync(videoId);
                 mergeCachedVotes(videoId, result[0], result[1], true);
                 MAIN.post(() -> callback.onSuccess(result));
@@ -609,39 +642,53 @@ public final class YouTubeRepository {
         if (videoId.isEmpty() || System.currentTimeMillis() < rydCooldownUntilMs) return;
         synchronized (STATS_CACHE) {
             VideoStats existing = STATS_CACHE.get(videoId);
-            if ((existing != null && existing.dislikesChecked) || IN_FLIGHT_VOTES.contains(videoId)) {
-                return;
-            }
-            IN_FLIGHT_VOTES.add(videoId);
-        }
-        RYD_LIST_EXECUTOR.execute(() -> {
-            boolean notifiedNeeded = false;
+            if ((existing != null && existing.dislikesChecked) || !IN_FLIGHT_VOTES.add(videoId)) return;
             try {
-                if (System.currentTimeMillis() < rydCooldownUntilMs) {
+                RYD_LIST_EXECUTOR.execute(new ListVoteRequest(videoId, onUpdated));
+            } catch (java.util.concurrent.RejectedExecutionException busy) {
+                IN_FLIGHT_VOTES.remove(videoId);
+            }
+        }
+    }
+
+    private static final class ListVoteRequest implements Runnable {
+        final String videoId;
+        final Runnable onUpdated;
+
+        ListVoteRequest(String videoId, Runnable onUpdated) {
+            this.videoId = videoId;
+            this.onUpdated = onUpdated;
+        }
+
+        @Override public void run() {
+            boolean refresh = false;
+            try {
+                if (System.currentTimeMillis() < rydCooldownUntilMs) return;
+                VideoStats existing = getCachedStats(videoId);
+                if (existing != null && existing.dislikesChecked) {
+                    refresh = true;
                     return;
                 }
                 long[] result = fetchRydVotesSync(videoId);
                 mergeCachedVotes(videoId, result[0], result[1], true);
-                notifiedNeeded = true;
-            } catch (RydHttpException e) {
-                if (e.httpCode != 429) {
+                refresh = true;
+            } catch (RydHttpException error) {
+                if (error.httpCode != 429) {
                     mergeCachedVotes(videoId, -1L, -1L, true);
-                    notifiedNeeded = true;
+                    refresh = true;
                 }
-                Log.w("TubePocket", "RYD list fetch failed for " + videoId + ": " + e.getMessage());
-            } catch (Throwable e) {
+                Log.d("TubePocketVotes", "List count unavailable: HTTP " + error.httpCode);
+            } catch (Exception error) {
                 mergeCachedVotes(videoId, -1L, -1L, true);
-                notifiedNeeded = true;
-                Log.w("TubePocket", "RYD list fetch failed for " + videoId + ": " + e.getMessage());
+                refresh = true;
+                Log.d("TubePocketVotes", "List count unavailable");
             } finally {
                 synchronized (STATS_CACHE) {
                     IN_FLIGHT_VOTES.remove(videoId);
                 }
-                if (notifiedNeeded) {
-                    MAIN.post(onUpdated);
-                }
+                if (refresh) MAIN.post(onUpdated);
             }
-        });
+        }
     }
 
     @NonNull
@@ -918,7 +965,8 @@ public final class YouTubeRepository {
                 nonEmpty(item.getName(), "YouTube video"),
                 nonEmpty(item.getUploaderName(), ""),
                 bestThumbnail(item.getThumbnails()),
-                Math.max(0L, item.getDuration()),
+                "LIVE_STREAM".equals(item.getStreamType().name()) ? 0L
+                        : (item.getDuration() > 0L ? item.getDuration() : -1L),
                 dateText);
     }
 

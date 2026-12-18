@@ -1,6 +1,13 @@
 package vn.local.tubepocket.playback;
 
 import android.app.PendingIntent;
+import android.app.Notification;
+import android.content.Context;
+
+import androidx.media3.session.DefaultMediaNotificationProvider;
+import androidx.media3.session.MediaNotification;
+import androidx.media3.session.CommandButton;
+import com.google.common.collect.ImmutableList;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -92,15 +99,40 @@ public final class PlaybackService extends MediaSessionService {
     private final IBinder localBinder = new LocalBinder();
     private final CopyOnWriteArraySet<StateListener> listeners = new CopyOnWriteArraySet<>();
     private final List<VideoItem> queue = new ArrayList<>();
+    private boolean queueOnly;
+    private boolean shortClipMode;
+    private boolean currentVideoFromShorts;
     private final Deque<VideoItem> previousStack = new ArrayDeque<>();
 
     private ExoPlayer player;
+    private final android.os.Handler playbackDiagnosticHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean reportedBufferWait;
+    private final Runnable noteBufferingWait = () -> {
+        if (player != null && player.getPlaybackState() == Player.STATE_BUFFERING && player.getPlayWhenReady()) {
+            reportedBufferWait = true;
+            PlaybackDiagnostics.record(this, "Waiting for the stream (at least 5 seconds)");
+        }
+    };
+
+    private void noteBufferingState(int state, boolean wantsPlayback) {
+        playbackDiagnosticHandler.removeCallbacks(noteBufferingWait);
+        if (state == Player.STATE_BUFFERING && wantsPlayback) {
+            if (!reportedBufferWait) playbackDiagnosticHandler.postDelayed(noteBufferingWait, 5_000L);
+        } else if (reportedBufferWait) {
+            reportedBufferWait = false;
+            if (state == Player.STATE_READY && wantsPlayback) {
+                PlaybackDiagnostics.record(this, "Stream ready again");
+            }
+        }
+    }
     private MediaSession mediaSession;
     private DataSource.Factory dataSourceFactory;
     private DataSource.Factory subtitleDataSourceFactory;
     private FloatingPlayerOverlay floatingOverlay;
 
     @Nullable private ExtractedVideo currentVideo;
+    @Nullable private OfflineStore.Entry offlineEntry;
     @Nullable private String pendingUrl;
     @Nullable private String errorMessage;
     @Nullable private String activeSubtitleUrl;
@@ -132,6 +164,31 @@ public final class PlaybackService extends MediaSessionService {
         return activeInstance;
     }
 
+    private static final String UI_PLAYBACK_PREFS = "playback_options";
+    private static final String LOCKSCREEN_CONTROLS_KEY = "lockscreen_controls";
+
+    public static boolean showsLockscreenControls(@NonNull Context context) {
+        return context.getSharedPreferences(UI_PLAYBACK_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(LOCKSCREEN_CONTROLS_KEY, false);
+    }
+
+    public static void setShowsLockscreenControls(@NonNull Context context, boolean enabled) {
+        context.getSharedPreferences(UI_PLAYBACK_PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(LOCKSCREEN_CONTROLS_KEY, enabled).apply();
+        PlaybackService active = getActiveInstance();
+        if (active != null) active.refreshLockscreenNotification();
+    }
+
+    private void refreshLockscreenNotification() {
+        if (mediaSession == null || player == null || player.getCurrentMediaItem() == null) return;
+        triggerNotificationUpdate();
+    }
+
+    private void applyLockscreenVisibility(@NonNull MediaNotification mediaNotification) {
+        mediaNotification.notification.visibility = showsLockscreenControls(this)
+                ? Notification.VISIBILITY_PUBLIC : Notification.VISIBILITY_SECRET;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -161,6 +218,8 @@ public final class PlaybackService extends MediaSessionService {
                 .build();
 
         player = new ExoPlayer.Builder(this)
+                .setSeekBackIncrementMs(10_000L)
+                .setSeekForwardIncrementMs(10_000L)
                 .setLoadControl(loadControl)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
@@ -170,12 +229,44 @@ public final class PlaybackService extends MediaSessionService {
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (playbackState == Player.STATE_READY) {
-                    retriedAfterError = false;
-                } else if (playbackState == Player.STATE_ENDED && !repeatOne) {
-                    playNextInQueue();
+                noteBufferingState(playbackState, player != null && player.getPlayWhenReady());
+                if (playbackState == Player.STATE_ENDED && !loading && !repeatOne && !shortClipMode && offlineEntry == null) {
+                    if (!playNextInQueue() && player != null) {
+                        PlaybackDiagnostics.record(PlaybackService.this, queueOnly ? "Queue finished" : "Video ended");
+                        if (queueOnly) player.pause();
+                    }
                 }
                 notifyListeners();
+            }
+
+            @Override
+            public void onPlayWhenReadyChanged(boolean wantsPlayback, int reason) {
+                if (player != null) noteBufferingState(player.getPlaybackState(), wantsPlayback);
+                if (wantsPlayback) {
+                    PlaybackDiagnostics.record(PlaybackService.this, "Play requested");
+                    return;
+                }
+                String detail = switch (reason) {
+                    case Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "Another app or Android took audio focus";
+                    case Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "Headphones or other audio output disconnected";
+                    case Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE -> "Remote playback control requested pause";
+                    case Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> "Playback ended";
+                    case Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> "Android held playback for too long";
+                    default -> "A player control requested pause";
+                };
+                PlaybackDiagnostics.record(PlaybackService.this, detail);
+            }
+
+            @Override
+            public void onPlaybackSuppressionReasonChanged(int reason) {
+                switch (reason) {
+                    case Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS ->
+                            PlaybackDiagnostics.record(PlaybackService.this, "Android temporarily held playback for another audio source");
+                    case Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_ROUTE,
+                         Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT ->
+                            PlaybackDiagnostics.record(PlaybackService.this, "Android held playback until a usable audio output is available");
+                    default -> { }
+                }
             }
 
             @Override
@@ -192,6 +283,7 @@ public final class PlaybackService extends MediaSessionService {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                PlaybackDiagnostics.record(PlaybackService.this, "Player error: " + error.getErrorCodeName());
                 Log.e(TAG, "ExoPlayer error: " + error.getMessage(), error);
                 if (activeSubtitleUrl != null && currentVideo != null && player != null) {
                     Log.w(TAG, "Subtitle failed, retrying video without captions");
@@ -203,12 +295,21 @@ public final class PlaybackService extends MediaSessionService {
                     notifyListeners();
                     return;
                 }
-                if (!retriedAfterError && currentVideo != null) {
+                if (!retriedAfterError && currentVideo != null && offlineEntry == null) {
                     retriedAfterError = true;
-                    loadAndPlay(currentVideo.item.url);
+                    long retryPosition = player != null ? player.getCurrentPosition() : 0L;
+                    loadAndPlayWithStateInternal(currentVideo.item.url, retryPosition, true,
+                            null, null, null, true);
                     return;
                 }
-                errorMessage = "Playback failed: " + (error.getMessage() != null ? error.getMessage() : "Stream error");
+                Throwable cause = error;
+                while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+                if (cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http
+                        && http.responseCode == 403) {
+                    errorMessage = "The stream was refused (HTTP 403). Try a different quality or video.";
+                } else {
+                    errorMessage = "Playback failed: " + (error.getMessage() != null ? error.getMessage() : "Stream error");
+                }
                 notifyListeners();
             }
         });
@@ -224,6 +325,32 @@ public final class PlaybackService extends MediaSessionService {
         mediaSession = new MediaSession.Builder(this, player)
                 .setSessionActivity(sessionActivity)
                 .build();
+        DefaultMediaNotificationProvider delegate = new DefaultMediaNotificationProvider.Builder(this).build();
+        setMediaNotificationProvider(new MediaNotification.Provider() {
+            @Override
+            public MediaNotification createNotification(MediaSession session,
+                    ImmutableList<CommandButton> buttons, MediaNotification.ActionFactory factory,
+                    MediaNotification.Provider.Callback callback) {
+                MediaNotification initial = delegate.createNotification(session, buttons, factory,
+                        updated -> {
+                            applyLockscreenVisibility(updated);
+                            callback.onNotificationChanged(updated);
+                        });
+                applyLockscreenVisibility(initial);
+                return initial;
+            }
+
+            @Override
+            public MediaNotification.Provider.NotificationChannelInfo getNotificationChannelInfo() {
+                return delegate.getNotificationChannelInfo();
+            }
+
+            @Override
+            public boolean handleCustomCommand(MediaSession session, String action,
+                                               android.os.Bundle extras) {
+                return delegate.handleCustomCommand(session, action, extras);
+            }
+        });
         addSession(mediaSession);
 
         floatingOverlay = new FloatingPlayerOverlay(this, new FloatingPlayerOverlay.Callbacks() {
@@ -402,7 +529,7 @@ public final class PlaybackService extends MediaSessionService {
     public void setRepeatOne(boolean enabled) {
         repeatOne = enabled;
         if (player != null) {
-            player.setRepeatMode(enabled ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+            player.setRepeatMode((enabled || shortClipMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
         }
         notifyListeners();
     }
@@ -431,26 +558,25 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     public boolean hasNext() {
-        return !queue.isEmpty()
-                || (currentVideo != null && !currentVideo.relatedVideos.isEmpty());
+        return !shortClipMode && (!queue.isEmpty()
+                || (!queueOnly && currentVideo != null && !currentVideo.relatedVideos.isEmpty()));
     }
 
     public boolean hasPrevious() {
-        return !previousStack.isEmpty()
-                || (player != null && player.getCurrentPosition() > 3500L);
+        return !shortClipMode && (!previousStack.isEmpty()
+                || (player != null && player.getCurrentPosition() > 3500L));
     }
 
     public void skipToNext() {
-        if (!queue.isEmpty()) {
-            VideoItem next = queue.remove(0);
-            persistQueue();
-            loadAndPlay(next.url);
-        } else if (currentVideo != null && !currentVideo.relatedVideos.isEmpty()) {
+        if (shortClipMode) return;
+        if (!playNextInQueue() && !queueOnly
+                && currentVideo != null && !currentVideo.relatedVideos.isEmpty()) {
             loadAndPlay(currentVideo.relatedVideos.get(0).url);
         }
     }
 
     public void skipToPrevious() {
+        if (shortClipMode) return;
         if (player != null && player.getCurrentPosition() > 3500L) {
             player.seekTo(0L);
             return;
@@ -458,7 +584,7 @@ public final class PlaybackService extends MediaSessionService {
         if (!previousStack.isEmpty()) {
             VideoItem prev = previousStack.pop();
             skipPushPreviousOnce = true;
-            loadAndPlay(prev.url);
+            reloadVideoWithState(prev.url, 0L, true);
         }
     }
 
@@ -517,7 +643,29 @@ public final class PlaybackService extends MediaSessionService {
             }
         }
         persistQueue();
-        loadAndPlay(items.get(0).url);
+        playQueuedVideo(items.get(0).url);
+    }
+
+    public void playQueuedVideo(@NonNull String url) {
+        loadAndPlayWithMode(url, 0L, true, null, null, null, true);
+    }
+
+    public boolean isShortClipMode() { return shortClipMode; }
+
+    public void playShortClip(@NonNull String url) {
+        // Leave any saved queue unchanged and loop this single clip independently of the global preference.
+        queueOnly = false;
+        shortClipMode = true;
+        if (player != null) player.pause();
+        loadAndPlayWithStateInternal(url, 0L, true, false, null, null, false);
+    }
+
+    public void reloadVideoWithState(@NonNull String url, long position, boolean play) {
+        if (shortClipMode) {
+            loadAndPlayWithStateInternal(url, position, play, null, null, null, false);
+        } else {
+            loadAndPlayWithMode(url, position, play, null, null, null, queueOnly);
+        }
     }
 
     public void loadAndPlay(@NonNull String url) {
@@ -531,6 +679,22 @@ public final class PlaybackService extends MediaSessionService {
             @Nullable Boolean audioOnlyOverride,
             @Nullable Boolean repeatOneOverride,
             @Nullable Float speedOverride) {
+        loadAndPlayWithMode(url, startPositionMs, playWhenReady, audioOnlyOverride, repeatOneOverride, speedOverride, false);
+    }
+
+    public void loadAndPlayWithMode(@NonNull String url, long position, boolean play,
+            @Nullable Boolean audioOnlyOverride, @Nullable Boolean repeatOneOverride,
+            @Nullable Float speedOverride, boolean onlyQueue) {
+        queueOnly = onlyQueue;
+        shortClipMode = false;
+        loadAndPlayWithStateInternal(url, position, play, audioOnlyOverride, repeatOneOverride, speedOverride, false);
+    }
+
+    private void loadAndPlayWithStateInternal(
+            @NonNull String url, long startPositionMs, boolean playWhenReady,
+            @Nullable Boolean audioOnlyOverride, @Nullable Boolean repeatOneOverride,
+            @Nullable Float speedOverride, boolean retry) {
+        if (!retry) retriedAfterError = false;
         if (audioOnlyOverride != null) {
             audioOnly = audioOnlyOverride;
             applyTrackPreferences(!audioOnly, audioOnly);
@@ -538,7 +702,7 @@ public final class PlaybackService extends MediaSessionService {
         if (repeatOneOverride != null) {
             repeatOne = repeatOneOverride;
             if (player != null) {
-                player.setRepeatMode(repeatOne ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+                player.setRepeatMode((repeatOne || shortClipMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
             }
         }
         if (speedOverride != null) {
@@ -579,6 +743,53 @@ public final class PlaybackService extends MediaSessionService {
         });
     }
 
+    public boolean isPlayingOffline() { return offlineEntry != null; }
+
+    public boolean isPlayingOffline(@NonNull OfflineStore.Entry entry) {
+        return offlineEntry != null && offlineEntry.file.equals(entry.file);
+    }
+
+    public void playOffline(@NonNull OfflineStore.Entry entry) {
+        if (player == null || !entry.file.isFile()) return;
+        ++loadSerial;
+        pendingUrl = null;
+        loading = false;
+        errorMessage = null;
+        offlineEntry = entry;
+        queueOnly = false;
+        shortClipMode = false;
+        currentVideoFromShorts = false;
+        Uri media = Uri.fromFile(entry.file);
+        String mediaUrl = media.toString();
+        audioOnly = entry.audioOnly;
+        currentQualityIndex = 0;
+        currentAudioTrackIndex = 0;
+        activeSubtitleUrl = null;
+        activeSubtitleLabel = null;
+        activeSubtitleLangTag = null;
+        List<ExtractedVideo.QualityOption> qualities = entry.audioOnly ? List.of() : List.of(
+                new ExtractedVideo.QualityOption(entry.quality, "saved", mediaUrl, null, null, false, 0, 0));
+        currentVideo = new ExtractedVideo(entry.item, null, null, -1L, -1L, -1L, qualities,
+                null, null, null, null, List.of(), List.of(), List.of());
+
+        applyTrackPreferences(!audioOnly, audioOnly);
+        androidx.media3.datasource.DefaultDataSource.Factory files =
+                new androidx.media3.datasource.DefaultDataSource.Factory(this);
+        MediaItem local = buildMediaItem(entry.item, audioOnly).buildUpon()
+                .setUri(media)
+                .build();
+        player.setMediaSource(new ProgressiveMediaSource.Factory(files).createMediaSource(local));
+        player.setRepeatMode((repeatOne || shortClipMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+        player.setPlaybackParameters(new PlaybackParameters(playbackSpeed));
+        player.prepare();
+        player.setPlayWhenReady(true);
+        if (isFloatingMiniPlayerActive()) {
+            floatingOverlay.setAudioOnlyMode(audioOnly, entry.item.title);
+            floatingOverlay.attachPlayer(player);
+        }
+        notifyListeners();
+    }
+
     public void playExtractedVideo(@NonNull ExtractedVideo video) {
         playExtractedVideo(video, 0L, true);
     }
@@ -590,17 +801,19 @@ public final class PlaybackService extends MediaSessionService {
         if (player == null) return;
         if (skipPushPreviousOnce) {
             skipPushPreviousOnce = false;
-        } else if (currentVideo != null && !currentVideo.item.url.equals(video.item.url)) {
+        } else if (!shortClipMode && !currentVideoFromShorts && currentVideo != null
+                && !currentVideo.item.url.equals(video.item.url)) {
             previousStack.push(currentVideo.item);
             while (previousStack.size() > 30) {
                 previousStack.removeLast();
             }
         }
+        offlineEntry = null;
         currentVideo = video;
+        currentVideoFromShorts = shortClipMode;
         currentQualityIndex = resolveInitialQualityIndex(video);
         currentAudioTrackIndex = 0;
         errorMessage = null;
-        retriedAfterError = false;
         if (queue.remove(video.item)) {
             persistQueue();
         }
@@ -692,6 +905,7 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     public void setQualityIndex(int index) {
+        if (offlineEntry != null) return;
         if (currentVideo == null || index < 0 || index >= currentVideo.videoQualities.size()) return;
         savePreferredQuality(currentVideo.videoQualities.get(index));
         if (index == currentQualityIndex && !audioOnly) return;
@@ -748,6 +962,13 @@ public final class PlaybackService extends MediaSessionService {
 
     public void setAudioOnlyMode(boolean enabled) {
         if (audioOnly == enabled) return;
+        if (offlineEntry != null) {
+            if (!enabled && offlineEntry.audioOnly) return;
+            audioOnly = enabled;
+            applyTrackPreferences(!enabled, enabled);
+            notifyListeners();
+            return;
+        }
         audioOnly = enabled;
 
         if (currentVideo == null) {
@@ -824,11 +1045,15 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     public void stopLocalPlayback() {
+        queueOnly = false;
+        shortClipMode = false;
+        currentVideoFromShorts = false;
         ++loadSerial;
         loading = false;
         pendingUrl = null;
         errorMessage = null;
         currentVideo = null;
+        offlineEntry = null;
         audioOnly = false;
         exitFloatingMiniPlayer(false);
         if (player != null) {
@@ -840,12 +1065,12 @@ public final class PlaybackService extends MediaSessionService {
         notifyListeners();
     }
 
-    private void playNextInQueue() {
-        if (!queue.isEmpty()) {
-            VideoItem next = queue.remove(0);
-            persistQueue();
-            loadAndPlay(next.url);
-        }
+    private boolean playNextInQueue() {
+        if (queue.isEmpty()) return false;
+        VideoItem next = queue.remove(0);
+        persistQueue();
+        playQueuedVideo(next.url);
+        return true;
     }
 
     private void prepareCurrentSource(long startPositionMs, boolean playWhenReady) {
@@ -902,7 +1127,7 @@ public final class PlaybackService extends MediaSessionService {
         }
 
         player.setMediaSource(source, startPositionMs);
-        player.setRepeatMode(repeatOne ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+        player.setRepeatMode((repeatOne || shortClipMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
         player.setPlaybackParameters(new PlaybackParameters(tempFastForward ? 2.0f : playbackSpeed));
         player.prepare();
         player.setPlayWhenReady(playWhenReady);
@@ -952,7 +1177,7 @@ public final class PlaybackService extends MediaSessionService {
                 mediaItem,
                 "audioOnly");
         player.setMediaSource(audioSource, startPositionMs);
-        player.setRepeatMode(repeatOne ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+        player.setRepeatMode((repeatOne || shortClipMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
         player.setPlaybackParameters(new PlaybackParameters(tempFastForward ? 2.0f : playbackSpeed));
         player.prepare();
         player.setPlayWhenReady(playWhenReady);
@@ -1042,6 +1267,8 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        playbackDiagnosticHandler.removeCallbacks(noteBufferingWait);
+        if (currentVideo != null) PlaybackDiagnostics.record(this, "Playback service closed");
         stopCarReceiver();
         activeInstance = null;
         if (floatingOverlay != null) {
