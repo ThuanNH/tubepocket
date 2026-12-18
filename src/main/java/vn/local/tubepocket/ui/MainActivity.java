@@ -987,11 +987,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             if (service != null) service.setRepeatOne(!service.isRepeatOne());
         });
 
+        btnMiniPlayer.setIconResource(R.drawable.tp_phone_pip);
         btnMiniPlayer.setOnClickListener(v -> onMiniPlayerClicked());
         btnAudioOnly.setOnClickListener(v -> toggleAudioOnly());
         btnQuality.setOnClickListener(v -> showQualityMenu(v));
         btnSpeed.setOnClickListener(v -> showSpeedMenu(v));
-        btnFullscreen.setText(getString(R.string.tp_phone_close_video));
         btnFullscreen.setIconResource(R.drawable.tp_phone_close);
         btnFullscreen.setOnClickListener(v -> {
             if (fullscreen) setFullscreen(false);
@@ -3510,7 +3510,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         updateAppBarForFullOverlay(enable);
 
         updateMobileControls(getActivePlayer());
-        btnFullscreen.setText(getString(R.string.tp_phone_close_video));
         refreshCarModeUi();
         ViewCompat.requestApplyInsets(findViewById(R.id.main_root));
     }
@@ -3600,7 +3599,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (downloadReadyVideo != item || (service != null && service.isLoading())) downloadReadyVideo = null;
         if (isDownloadReady(item)) downloadReadyVideo = item;
         mobileDownloadButton.setVisibility(downloadReadyVideo != null
-                && !isConnectedToCarReceiver() && !service.isPlayingOffline() ? View.VISIBLE : View.GONE);
+                && !isConnectedToCarReceiver() && !service.isPlayingOffline() ? View.VISIBLE : View.INVISIBLE);
         boolean show = player != null && item != null && !isInPictureInPictureMode()
                 && !service.isFloatingMiniPlayerActive();
         mobileControls.setVisibility(show && (!fullscreen || !fullscreenControlsHidden)
@@ -3824,7 +3823,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         String speedText = service.getPlaybackSpeed() + "x";
         btnSpeed.setText(speedText);
         btnOverlaySpeed.setText(speedText);
-        btnAudioOnly.setText(audioOnly ? "Back to Video" : "Audio Only");
+        btnAudioOnly.setText(audioOnly ? R.string.tp_back_to_video : R.string.tp_audio_only);
         btnAudioPlayPause.setText(player.isPlaying() ? "Pause" : "Play");
 
         updatePipParams();

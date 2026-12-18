@@ -1221,10 +1221,11 @@
                         android:minWidth="0dp"
                         android:minHeight="0dp"
                         android:paddingHorizontal="4dp"
-                        android:text="@string/tp_mini_player"
+                        android:contentDescription="@string/tp_mini_player"
                         android:textAllCaps="false"
                         android:textColor="@color/tp_text_primary"
-                        android:textSize="11.5sp" />
+                        android:textSize="11.5sp" app:iconGravity="textStart"
+                        app:iconPadding="0dp" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_fullscreen"
@@ -1240,10 +1241,11 @@
                         android:minWidth="0dp"
                         android:minHeight="0dp"
                         android:paddingHorizontal="4dp"
-                        android:text="@string/tp_full_screen"
+                        android:contentDescription="@string/tp_phone_close_video"
                         android:textAllCaps="false"
                         android:textColor="@color/tp_text_primary"
-                        android:textSize="11.5sp" />
+                        android:textSize="11.5sp" app:iconGravity="textStart"
+                        app:iconPadding="0dp" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

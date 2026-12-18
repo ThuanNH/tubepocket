@@ -41,7 +41,7 @@
                 android:scaleType="center"
                 android:contentDescription="@string/tp_download_for_offline"
                 android:src="@drawable/tp_phone_download"
-                android:visibility="gone" />
+                android:visibility="invisible" />
             <ImageButton
                 android:id="@+id/tp_player_options"
                 android:layout_width="48dp"

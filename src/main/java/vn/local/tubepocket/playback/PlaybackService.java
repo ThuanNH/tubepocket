@@ -285,20 +285,21 @@ public final class PlaybackService extends MediaSessionService {
             public void onPlayerError(@NonNull PlaybackException error) {
                 PlaybackDiagnostics.record(PlaybackService.this, "Player error: " + error.getErrorCodeName());
                 Log.e(TAG, "ExoPlayer error: " + error.getMessage(), error);
+                final boolean wantsPlayback = player != null && player.getPlayWhenReady();
                 if (activeSubtitleUrl != null && currentVideo != null && player != null) {
                     Log.w(TAG, "Subtitle failed, retrying video without captions");
                     activeSubtitleUrl = null;
                     activeSubtitleLabel = null;
                     activeSubtitleLangTag = null;
                     applyTrackPreferences(!audioOnly, audioOnly);
-                    prepareCurrentSource(Math.max(0L, player.getCurrentPosition()), true);
+                    prepareCurrentSource(Math.max(0L, player.getCurrentPosition()), wantsPlayback);
                     notifyListeners();
                     return;
                 }
                 if (!retriedAfterError && currentVideo != null && offlineEntry == null) {
                     retriedAfterError = true;
                     long retryPosition = player != null ? player.getCurrentPosition() : 0L;
-                    loadAndPlayWithStateInternal(currentVideo.item.url, retryPosition, true,
+                    loadAndPlayWithStateInternal(currentVideo.item.url, retryPosition, wantsPlayback,
                             null, null, null, true);
                     return;
                 }
@@ -727,7 +728,8 @@ public final class PlaybackService extends MediaSessionService {
                 if (requestId != loadSerial || player == null) return;
                 loading = false;
                 pendingUrl = null;
-                playExtractedVideo(result, clampedPos, playWhenReady);
+                // Preserve changes to Play/Pause made while a failed source was being refreshed.
+                playExtractedVideo(result, clampedPos, retry ? player.getPlayWhenReady() : playWhenReady);
             }
 
             @Override
