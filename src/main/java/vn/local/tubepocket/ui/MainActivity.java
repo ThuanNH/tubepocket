@@ -340,6 +340,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Nullable private EditText activeCookieInput;
     @Nullable private SpeechRecognizer inAppSpeechRecognizer;
     private boolean isVoiceListening;
+    @Nullable private VoiceEndpoint voiceEndpoint;
+    @Nullable private Runnable voiceDeadline;
     @Nullable private CarRemoteClient.StatusInfo lastRemoteStatus;
     private long remoteDisplayPosMs;
     private boolean isRemoteSeeking;
@@ -972,7 +974,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             return true;
         });
         if (btnVoiceStop != null) {
-            btnVoiceStop.setOnClickListener(v -> stopInAppSpeechRecognizer(true));
+            btnVoiceStop.setOnClickListener(v -> finishActiveVoiceSearch());
         }
         setupRemotePanelActions();
         btnVoiceLang.setOnClickListener(v -> showVoiceLanguageDialog(false));
@@ -1137,6 +1139,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (isVoiceListening) {
+                    stopInAppSpeechRecognizer(true);
+                    if (btnVoiceSearch != null) btnVoiceSearch.requestFocus();
+                    return;
+                }
                 if (fullscreen) {
                     setFullscreen(false);
                     return;
@@ -1164,7 +1171,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private void startVoiceSearch() {
         hideKeyboard();
         if (isVoiceListening) {
-            stopInAppSpeechRecognizer(true);
+            finishActiveVoiceSearch();
             return;
         }
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -1253,6 +1260,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         inAppSpeechRecognizer = recognizer;
         isVoiceListening = true;
+        VoiceEndpoint endpoint = new VoiceEndpoint(android.os.SystemClock.uptimeMillis());
+        voiceEndpoint = endpoint;
+        voiceDeadline = () -> checkVoiceDeadline(recognizer, endpoint);
+        scheduleVoiceDeadline(endpoint);
+        if (btnVoiceStop != null) btnVoiceStop.setEnabled(true);
         if (btnVoiceSearch != null) {
             btnVoiceSearch.setBackgroundColor(ContextCompat.getColor(this, R.color.tp_accent));
             btnVoiceSearch.setColorFilter(0xFFFFFFFF);
@@ -1284,63 +1296,56 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             public void onBeginningOfSpeech() {
                 if (!isCurrentVoiceRecognizer(recognizer)) return;
                 readyForSpeech[0] = true;
+                endpoint.speechBegan(android.os.SystemClock.uptimeMillis());
+                scheduleVoiceDeadline(endpoint);
             }
 
             @Override
             public void onRmsChanged(float rmsdB) {
-                if (!isCurrentVoiceRecognizer(recognizer) || voiceLevelBar == null) return;
-                float scale = Math.max(0.2f, Math.min(1.0f, (rmsdB + 2f) / 12f));
-                voiceLevelBar.setScaleX(scale);
+                if (!isCurrentVoiceRecognizer(recognizer) || endpoint.finishing()) return;
+                endpoint.level(rmsdB, android.os.SystemClock.uptimeMillis());
+                if (voiceLevelBar != null && Float.isFinite(rmsdB)) {
+                    float scale = Math.max(0.2f, Math.min(1.0f, (rmsdB + 2f) / 12f));
+                    voiceLevelBar.setScaleX(scale);
+                }
             }
 
             @Override public void onBufferReceived(byte[] buffer) {}
-            @Override public void onEndOfSpeech() {}
+            @Override public void onEndOfSpeech() {
+                if (isCurrentVoiceRecognizer(recognizer)) beginVoiceFinalization(recognizer, endpoint, false);
+            }
             @Override public void onEvent(int eventType, Bundle params) {}
 
             @Override
             public void onPartialResults(Bundle partialResults) {
-                if (partialResults == null || !isCurrentVoiceRecognizer(recognizer)) return;
-                ArrayList<String> partial = partialResults.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION);
-                if (partial != null && !partial.isEmpty() && partial.get(0) != null) {
-                    String text = partial.get(0).trim();
-                    if (!text.isEmpty()) {
-                        if (voiceListeningLabel != null) {
-                            voiceListeningLabel.setText("“" + text + "”");
-                        }
-                        searchInput.setText(text);
-                        searchInput.setSelection(text.length());
-                    }
+                if (!isCurrentVoiceRecognizer(recognizer)) return;
+                String text = firstVoiceResult(partialResults);
+                if (text.isEmpty() || text.equals(endpoint.partial())) return;
+                endpoint.partial(text, android.os.SystemClock.uptimeMillis());
+                if (!endpoint.finishing()) {
+                    if (voiceListeningLabel != null) voiceListeningLabel.setText(text);
+                    scheduleVoiceDeadline(endpoint);
                 }
             }
 
             @Override
             public void onResults(Bundle results) {
                 if (!isCurrentVoiceRecognizer(recognizer)) return;
-                ArrayList<String> matches = results != null
-                        ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        : null;
-                Log.d("TubePocketVoice", "onResults count=" + (matches != null ? matches.size() : 0));
-                stopInAppSpeechRecognizer(false);
-                if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
-                    String spoken = matches.get(0).trim();
-                    if (!spoken.isEmpty()) {
-                        clearVoicePlaybackPause();
-                        searchInput.setText(spoken);
-                        searchInput.setSelection(spoken.length());
-                        submitSearchOrUrl();
-                        return;
-                    }
-                }
-                requestVoicePlaybackResume();
+                String spoken = firstVoiceResult(results);
+                completeVoiceSearch(spoken.isEmpty() ? endpoint.partial() : spoken);
             }
 
             @Override
             public void onError(int error) {
                 if (!isCurrentVoiceRecognizer(recognizer)) return;
                 Log.w("TubePocketVoice", "onError code=" + error + " ready=" + readyForSpeech[0]);
-                boolean useExternal = !readyForSpeech[0]
-                        || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS;
+                if (endpoint.finishing() || error == SpeechRecognizer.ERROR_NO_MATCH
+                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    completeVoiceSearch(endpoint.partial());
+                    return;
+                }
+                boolean useExternal = error != SpeechRecognizer.ERROR_CLIENT
+                        && (!readyForSpeech[0] || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS);
                 stopInAppSpeechRecognizer(!useExternal);
                 if (useExternal) {
                     launchExternalVoiceIntent();
@@ -1363,8 +1368,74 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
     }
 
+    private void scheduleVoiceDeadline(@NonNull VoiceEndpoint endpoint) {
+        Runnable task = voiceDeadline;
+        if (task == null || voiceEndpoint != endpoint) return;
+        uiHandler.removeCallbacks(task);
+        uiHandler.postAtTime(task, endpoint.deadline());
+    }
+
+    private void checkVoiceDeadline(@NonNull SpeechRecognizer recognizer, @NonNull VoiceEndpoint endpoint) {
+        if (!isCurrentVoiceRecognizer(recognizer) || voiceEndpoint != endpoint) return;
+        if (android.os.SystemClock.uptimeMillis() < endpoint.deadline()) {
+            scheduleVoiceDeadline(endpoint);
+        } else if (endpoint.finishing()) {
+            completeVoiceSearch(endpoint.partial());
+        } else {
+            beginVoiceFinalization(recognizer, endpoint, true);
+        }
+    }
+
+    private void finishActiveVoiceSearch() {
+        SpeechRecognizer recognizer = inAppSpeechRecognizer;
+        VoiceEndpoint endpoint = voiceEndpoint;
+        if (recognizer != null && endpoint != null) beginVoiceFinalization(recognizer, endpoint, true);
+    }
+
+    private void beginVoiceFinalization(@NonNull SpeechRecognizer recognizer, @NonNull VoiceEndpoint endpoint,
+            boolean requestStop) {
+        if (!endpoint.finish(android.os.SystemClock.uptimeMillis())) return;
+        Log.d("TubePocketVoice", requestStop ? "Ending in-app mic capture" : "Speech provider ended capture");
+        if (voiceListeningLabel != null) voiceListeningLabel.setText(R.string.tp_voice_finishing);
+        if (searchInput != null) searchInput.setHint(R.string.tp_voice_finishing);
+        if (voiceLevelBar != null) voiceLevelBar.setScaleX(0.2f);
+        if (btnVoiceStop != null) btnVoiceStop.setEnabled(false);
+        scheduleVoiceDeadline(endpoint);
+        if (requestStop) {
+            try { recognizer.stopListening(); }
+            catch (RuntimeException ignored) {
+                if (isCurrentVoiceRecognizer(recognizer)) completeVoiceSearch(endpoint.partial());
+            }
+        }
+    }
+
+    private String firstVoiceResult(@Nullable Bundle result) {
+        ArrayList<String> matches = result == null ? null
+                : result.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        return matches == null || matches.isEmpty() || matches.get(0) == null
+                ? "" : matches.get(0).trim();
+    }
+
+    private void completeVoiceSearch(@NonNull String spoken) {
+        stopInAppSpeechRecognizer(false);
+        if (spoken.isEmpty()) {
+            Toast.makeText(this, R.string.tp_voice_not_heard, Toast.LENGTH_SHORT).show();
+            requestVoicePlaybackResume();
+            if (btnVoiceSearch != null) btnVoiceSearch.requestFocus();
+            return;
+        }
+        clearVoicePlaybackPause();
+        searchInput.setText(spoken);
+        searchInput.setSelection(spoken.length());
+        submitSearchOrUrl();
+    }
+
     private void stopInAppSpeechRecognizer(boolean resumeMediaIfPaused) {
         isVoiceListening = false;
+        if (voiceDeadline != null) uiHandler.removeCallbacks(voiceDeadline);
+        voiceDeadline = null;
+        voiceEndpoint = null;
+        if (btnVoiceStop != null) btnVoiceStop.setEnabled(true);
         if (voiceListeningBar != null) {
             voiceListeningBar.setVisibility(View.GONE);
         }

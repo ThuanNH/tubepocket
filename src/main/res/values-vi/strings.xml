@@ -253,4 +253,6 @@
     <string name="tp_download_save_failed">Không thể lưu nội dung đã tải.</string>
     <string name="tp_download_failed">Quá trình tải xuống chưa hoàn tất.</string>
     <string name="tp_download_http">Không thể tải từ nguồn (HTTP %1$s).</string>
+    <string name="tp_voice_finishing">Đang hoàn tất tìm kiếm bằng giọng nói…</string>
+    <string name="tp_voice_not_heard">Không nghe thấy lời nói. Hãy thử lại với micrô.</string>
 </resources>

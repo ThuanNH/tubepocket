@@ -253,4 +253,6 @@
     <string name="tp_download_save_failed">Could not save the finished download.</string>
     <string name="tp_download_failed">Download did not finish.</string>
     <string name="tp_download_http">Download source unavailable (HTTP %1$s).</string>
+    <string name="tp_voice_finishing">Finishing voice search…</string>
+    <string name="tp_voice_not_heard">No speech heard. Try the mic again.</string>
 </resources>
