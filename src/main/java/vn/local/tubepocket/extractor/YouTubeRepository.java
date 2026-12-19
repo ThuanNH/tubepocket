@@ -829,8 +829,9 @@ public final class YouTubeRepository {
 
         if (hwAv1) {
             if (isAv1) return 4;
-            if (isVp9) return 3;
-            if (isAvc) return 2;
+            // AV1 acceleration does not imply VP9 acceleration.
+            if (isVp9) return hwVp9 ? 3 : 2;
+            if (isAvc) return hwVp9 ? 2 : 3;
             return 1;
         }
         if (hwVp9) {

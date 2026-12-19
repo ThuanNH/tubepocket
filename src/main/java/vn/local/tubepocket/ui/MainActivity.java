@@ -446,6 +446,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         public void onServiceConnected(ComponentName name, IBinder binder) {
             if (!(binder instanceof PlaybackService.LocalBinder localBinder)) return;
             service = localBinder.getService();
+            service.setShortsUiResumed(isActivityResumed);
             bound = true;
             service.addListener(MainActivity.this);
             service.setRemoteUiActionHandler(new PlaybackService.RemoteUiActionHandler() {
@@ -491,7 +492,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            bound = false;
+            // Android still owns the binding and will reconnect; onStop must unbind it.
             service = null;
         }
     };
@@ -542,8 +543,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         super.onStart();
         suppressAutoPip = false;
         Intent serviceIntent = new Intent(this, PlaybackService.class);
-        startService(serviceIntent);
-        bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE);
+        // Browsing alone does not start a sticky playback service.
+        bound = bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE);
         if (service != null) {
             restoreFloatingPlayerIfNeeded();
             refreshUi();
@@ -555,6 +556,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         super.onResume();
         pipExitPendingStop = false;
         isActivityResumed = true;
+        if (service != null) service.setShortsUiResumed(true);
         resumeVoicePlaybackIfPossible();
         syncRemotePollingState();
         updateMobileControls(getActivePlayer());
@@ -564,6 +566,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     protected void onPause() {
         super.onPause();
         isActivityResumed = false;
+        nextShortRequested = false;
+        if (service != null) service.setShortsUiResumed(false);
         uiHandler.removeCallbacks(mobileProgressTick);
         stopRemoteSyncLoops();
     }
@@ -592,6 +596,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (activeService != null) {
             activeService.setRemoteUiActionHandler(null);
             activeService.removeListener(this);
+            if (!isChangingConfigurations() && !isInPictureInPictureMode()) {
+                if (stopForDismiss) stopPlaybackIfNotBackground(activeService);
+                else activeService.pauseHiddenLocalVideo();
+            }
         }
         if (bound) {
             unbindService(connection);
@@ -601,9 +609,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (mainPlayerView != null) {
             mainPlayerView.setKeepScreenOn(false);
-        }
-        if (stopForDismiss) {
-            stopPlaybackIfNotBackground(activeService);
         }
     }
 
@@ -1751,9 +1756,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void loadMoreShorts(boolean userRequested) {
-        if (!fullscreen || !shortsViewer.isActive() || shortFeedLoading || shortFeedExhausted
+        if (!isActivityResumed || !fullscreen || !shortsViewer.isActive() || shortFeedLoading || shortFeedExhausted
                 || isFinishing() || isDestroyed()) return;
-        if (!userRequested && (shortFeedNeedsRetry || shortsViewer.index() < shortsViewer.size() - 4)) return;
+        if (!userRequested && (shortFeedNeedsRetry || shortsViewer.index() < shortsViewer.size() - 4
+                || service == null || getActivePlayer() == null || !getActivePlayer().isPlaying()
+                || !service.maySpeculateOnNetwork())) return;
         final PublicShortsFeed.Page requestedCursor = shortFeedCursor;
         final String currentUrl = shortsViewer.current();
         final String seedId = currentUrl == null ? null : VideoItem.extractVideoId(currentUrl);
@@ -3736,7 +3743,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 && !service.isFloatingMiniPlayerActive();
         View fullTitle = mobileControls.findViewById(R.id.tp_fullscreen_title);
         fullTitle.setVisibility(fullscreen ? View.VISIBLE : View.INVISIBLE);
-        if (show && fullscreen && shortsViewer.isActive() && !service.isLoading()
+        if (show && isActivityResumed && player.isPlaying() && fullscreen && shortsViewer.isActive() && !service.isLoading()
                 && player.getPlaybackState() == Player.STATE_READY) {
             service.prepareUpcomingShorts(shortsViewer.peekAhead(1), shortsViewer.peekAhead(2));
             loadMoreShorts(false);

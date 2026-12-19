@@ -11,6 +11,7 @@ import com.google.common.collect.ImmutableList;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.net.ConnectivityManager;
 import android.os.Binder;
 import android.os.IBinder;
 import android.provider.Settings;
@@ -125,6 +126,18 @@ public final class PlaybackService extends MediaSessionService {
     @Nullable private DefaultPreloadManager shortsPreloader;
     @Nullable private MediaSource adoptedShortSource;
     private int shortsPreloadRank;
+    private boolean shortsUiResumed;
+
+    public void setShortsUiResumed(boolean resumed) {
+        if (shortsUiResumed == resumed) return;
+        shortsUiResumed = resumed;
+        if (!resumed) releaseSpeculativeShortSamples();
+    }
+
+    private void releaseSpeculativeShortSamples() {
+        // Keep resolved metadata for nearby swipes. Never remove the currently adopted source here.
+        for (PreparedShort entry : preparedShorts.values()) discardBufferedShort(entry);
+    }
 
     private void bufferShort(@NonNull PreparedShort entry, int depth) {
         ExtractedVideo video = entry.video;
@@ -163,7 +176,7 @@ public final class PlaybackService extends MediaSessionService {
 
     /** Keep only the next two clips; resolve them in order, one request at a time. */
     public void prepareUpcomingShorts(@Nullable String next, @Nullable String following) {
-        if (!shortClipMode || audioOnly) return;
+        if (!shortsUiResumed || !shortClipMode || audioOnly) return;
         if (!(upcomingShorts.isEmpty() ? next == null
                 : upcomingShorts.get(0).equals(next) && (upcomingShorts.size() == 1
                         ? following == null : upcomingShorts.get(1).equals(following)))) {
@@ -184,7 +197,8 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private void prepareAvailableShort() {
-        if (!shortClipMode || audioOnly || loading || preparingShortUrl != null || player == null
+        if (!shortsUiResumed || !shortClipMode || audioOnly || loading || preparingShortUrl != null
+                || player == null || !player.isPlaying() || !maySpeculateOnNetwork()
                 || player.getPlaybackState() != Player.STATE_READY) return;
         for (String url : upcomingShorts) {
             if (attemptedShorts.add(url)) {
@@ -207,7 +221,9 @@ public final class PlaybackService extends MediaSessionService {
                         && !url.equals(pendingUrl)) {
                     var entry = new PreparedShort(result);
                     preparedShorts.put(url, entry);
-                    bufferShort(entry, upcomingShorts.indexOf(url) + 1);
+                    if (shortsUiResumed && player != null && player.isPlaying() && maySpeculateOnNetwork()) {
+                        bufferShort(entry, upcomingShorts.indexOf(url) + 1);
+                    }
                     prepareAvailableShort();
                 } else {
                     prepareAvailableShort();
@@ -272,6 +288,8 @@ public final class PlaybackService extends MediaSessionService {
     private boolean skipPushPreviousOnce;
     private float playbackSpeed = 1.0f;
     private int loadSerial;
+    private int backgroundPausedLoadSerial = -1;
+    private boolean startedForUse;
     private boolean retriedAfterError;
     @Nullable private CarReceiverServer carReceiverServer;
     @Nullable private volatile RemoteUiActionHandler remoteUiActionHandler;
@@ -424,6 +442,9 @@ public final class PlaybackService extends MediaSessionService {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
+                if (!isPlaying && !loading && player != null && !player.getPlayWhenReady()) {
+                    releaseSpeculativeShortSamples();
+                }
                 notifyListeners();
             }
 
@@ -525,7 +546,7 @@ public final class PlaybackService extends MediaSessionService {
                     player.pause();
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelf();
+                if (!isCarReceiverActive()) stopStartedService();
             }
         });
     }
@@ -543,6 +564,42 @@ public final class PlaybackService extends MediaSessionService {
             return super.onBind(intent);
         }
         return localBinder;
+    }
+
+    // Browsing binds only; explicit playback or the user's receiver keeps the service past unbind.
+    private void retainForPlaybackOrReceiver() {
+        if (startedForUse) return;
+        try {
+            startedForUse = startService(new Intent(this, PlaybackService.class)) != null;
+        } catch (IllegalStateException | SecurityException error) {
+            // The system can restrict a background start. Active bindings and Media3 still work.
+            Log.d(TAG, "Playback service start restricted by Android");
+        }
+    }
+
+    private void stopStartedService() {
+        startedForUse = false;
+        stopSelf();
+    }
+
+    /** Pause hidden ordinary video without discarding position, queue, or the current item. */
+    public void pauseHiddenLocalVideo() {
+        if (audioOnly || isFloatingMiniPlayerActive() || isCarReceiverActive()) return;
+        if (loading) backgroundPausedLoadSerial = loadSerial;
+        if (player != null && player.getPlayWhenReady()) player.pause();
+    }
+
+    /** Explicit playback works on any transport; only speculative requests use this policy. */
+    public boolean maySpeculateOnNetwork() {
+        ConnectivityManager network = getSystemService(ConnectivityManager.class);
+        if (network == null) return false;
+        try {
+            return network.getActiveNetwork() != null && !network.isActiveNetworkMetered()
+                    && network.getRestrictBackgroundStatus()
+                        != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED;
+        } catch (SecurityException ignored) {
+            return false;
+        }
     }
 
     public void addListener(@NonNull StateListener listener) {
@@ -655,6 +712,7 @@ public final class PlaybackService extends MediaSessionService {
             CarReceiverServer server = new CarReceiverServer(this);
             int port = server.start();
             carReceiverServer = server;
+            retainForPlaybackOrReceiver();
             notifyListeners();
             return port;
         } catch (Throwable e) {
@@ -668,6 +726,9 @@ public final class PlaybackService extends MediaSessionService {
         if (carReceiverServer != null) {
             carReceiverServer.stop();
             carReceiverServer = null;
+            if (startedForUse && currentVideo == null && !loading && !isFloatingMiniPlayerActive()) {
+                stopStartedService();
+            }
             notifyListeners();
         }
     }
@@ -860,6 +921,7 @@ public final class PlaybackService extends MediaSessionService {
             @NonNull String url, long startPositionMs, boolean playWhenReady,
             @Nullable Boolean audioOnlyOverride, @Nullable Boolean repeatOneOverride,
             @Nullable Float speedOverride, boolean retry) {
+        if (!retry) retainForPlaybackOrReceiver();
         if (!retry) retriedAfterError = false;
         if (audioOnlyOverride != null) {
             audioOnly = audioOnlyOverride;
@@ -894,7 +956,8 @@ public final class PlaybackService extends MediaSessionService {
                 loading = false;
                 pendingUrl = null;
                 // Preserve changes to Play/Pause made while a failed source was being refreshed.
-                playExtractedVideo(result, clampedPos, retry ? player.getPlayWhenReady() : playWhenReady);
+                boolean start = retry ? player.getPlayWhenReady() : playWhenReady;
+                playExtractedVideo(result, clampedPos, start && requestId != backgroundPausedLoadSerial);
             }
 
             @Override
@@ -935,6 +998,7 @@ public final class PlaybackService extends MediaSessionService {
 
     public void playOffline(@NonNull OfflineStore.Entry entry) {
         if (player == null || !entry.file.isFile()) return;
+        retainForPlaybackOrReceiver();
         ++loadSerial;
         pendingUrl = null;
         loading = false;
@@ -1219,12 +1283,13 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     public void pauseAndStopIfIdle() {
+        if (isCarReceiverActive()) return;
         if (player != null) {
             player.pause();
         }
         if (!isFloatingMiniPlayerActive() && !audioOnly) {
             stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            stopStartedService();
         }
         notifyListeners();
     }
@@ -1247,7 +1312,7 @@ public final class PlaybackService extends MediaSessionService {
         }
         clearAdoptedShortSource();
         stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
+        if (!isCarReceiverActive()) stopStartedService();
         notifyListeners();
     }
 
@@ -1472,6 +1537,7 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
+        if (isCarReceiverActive()) return;
         if (player != null && !player.getPlayWhenReady() && !isFloatingMiniPlayerActive()) {
             stopSelf();
         }

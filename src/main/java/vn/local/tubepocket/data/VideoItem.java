@@ -43,9 +43,18 @@ public final class VideoItem {
                 ? uploadDateText.trim() : null;
     }
 
+    // The immutable URL is queried repeatedly by votes, rows, and Shorts paging.
+    @Nullable private volatile String cachedVideoId;
+
     @Nullable
     public String extractVideoId() {
-        return extractVideoId(url);
+        String id = cachedVideoId;
+        if (id == null) {
+            Matcher matcher = VIDEO_ID_PATTERN.matcher(url);
+            id = matcher.find() ? matcher.group(1) : "";
+            cachedVideoId = id;
+        }
+        return id.isEmpty() ? null : id;
     }
 
     @Nullable
