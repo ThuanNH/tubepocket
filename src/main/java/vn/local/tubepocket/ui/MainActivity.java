@@ -3738,7 +3738,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         fullTitle.setVisibility(fullscreen ? View.VISIBLE : View.INVISIBLE);
         if (show && fullscreen && shortsViewer.isActive() && !service.isLoading()
                 && player.getPlaybackState() == Player.STATE_READY) {
-            service.prepareNextShort(shortsViewer.peekNext());
+            service.prepareUpcomingShorts(shortsViewer.peekAhead(1), shortsViewer.peekAhead(2));
             loadMoreShorts(false);
         }
         mobileControls.setVisibility(show && (!fullscreen || !fullscreenControlsHidden)

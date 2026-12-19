@@ -43,6 +43,8 @@ import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager;
+import androidx.media3.exoplayer.source.preload.PreloadException;
+import androidx.media3.exoplayer.source.preload.PreloadManagerListener;
 import androidx.media3.extractor.Extractor;
 import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
@@ -61,6 +63,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArraySet;
 
@@ -102,37 +106,52 @@ public final class PlaybackService extends MediaSessionService {
     private final List<VideoItem> queue = new ArrayList<>();
     private boolean queueOnly;
     private boolean shortClipMode;
+    private static final long SHORT_PREPARATION_TTL_MS = 60_000L;
+
+    private static final class PreparedShort {
+        final ExtractedVideo video;
+        final long preparedAt = android.os.SystemClock.elapsedRealtime();
+        @Nullable MediaSource source;
+        int qualityIndex;
+        PreparedShort(ExtractedVideo video) { this.video = video; }
+    }
+
+    private final ArrayList<String> upcomingShorts = new ArrayList<>(2);
+    private final HashSet<String> attemptedShorts = new HashSet<>(2);
+    private final LinkedHashMap<String, PreparedShort> preparedShorts = new LinkedHashMap<>(2);
     @Nullable private String preparingShortUrl;
     @Nullable private YouTubeRepository.Callback<ExtractedVideo> preparingShortWaiter;
-    @Nullable private String preparedShortUrl;
-    @Nullable private ExtractedVideo preparedShort;
-    private long preparedShortAt;
+    @Nullable private PreparedShort shortBeingOpened;
     @Nullable private DefaultPreloadManager shortsPreloader;
-    @Nullable private ExtractedVideo preloadedShort;
-    @Nullable private MediaSource preloadedShortSource;
     @Nullable private MediaSource adoptedShortSource;
-    private int preloadedQualityIndex;
+    private int shortsPreloadRank;
 
-    private void bufferNextShort(@NonNull ExtractedVideo video) {
+    private void bufferShort(@NonNull PreparedShort entry, int depth) {
+        ExtractedVideo video = entry.video;
         if (shortsPreloader == null || video.item.durationSeconds <= 0
                 || video.videoQualities.isEmpty() || audioOnly || video.ageRestricted) return;
-        clearShortBuffer();
-        preloadedShort = video;
-        preloadedQualityIndex = resolveInitialQualityIndex(video);
+        entry.qualityIndex = resolveInitialQualityIndex(video);
         var audio = video.audioTracks.isEmpty() ? null : video.audioTracks.get(0);
-        preloadedShortSource = buildVideoSource(video, preloadedQualityIndex, audio, null);
-        shortsPreloader.add(preloadedShortSource, 1);
+        entry.source = buildVideoSource(video, entry.qualityIndex, audio, null);
+        shortsPreloader.add(entry.source, ++shortsPreloadRank);
         shortsPreloader.invalidate();
-        Log.d("TPShorts", "Started bounded preload for next Short");
+        Log.d("TPShorts", "Started bounded preload " + depth + "/2");
+    }
+
+    private void discardBufferedShort(@Nullable PreparedShort entry) {
+        if (shortsPreloader != null && entry != null && entry.source != null) {
+            shortsPreloader.remove(entry.source.getMediaItem());
+            entry.source = null;
+        }
     }
 
     private void clearShortBuffer() {
-        MediaSource pending = preloadedShortSource;
-        preloadedShortSource = null;
-        preloadedShort = null;
-        if (shortsPreloader != null && pending != null) {
-            shortsPreloader.remove(pending.getMediaItem());
-        }
+        upcomingShorts.clear();
+        attemptedShorts.clear();
+        for (PreparedShort entry : preparedShorts.values()) discardBufferedShort(entry);
+        preparedShorts.clear();
+        discardBufferedShort(shortBeingOpened);
+        shortBeingOpened = null;
     }
 
     private void clearAdoptedShortSource() {
@@ -142,10 +161,40 @@ public final class PlaybackService extends MediaSessionService {
         adoptedShortSource = null;
     }
 
-    /** Resolve one next clip after the current clip is ready. Do not start a second decoder. */
-    public void prepareNextShort(@Nullable String url) {
-        if (!shortClipMode || url == null || preparingShortUrl != null
-                || (url.equals(preparedShortUrl) && preparedShort != null)) return;
+    /** Keep only the next two clips; resolve them in order, one request at a time. */
+    public void prepareUpcomingShorts(@Nullable String next, @Nullable String following) {
+        if (!shortClipMode || audioOnly) return;
+        if (!(upcomingShorts.isEmpty() ? next == null
+                : upcomingShorts.get(0).equals(next) && (upcomingShorts.size() == 1
+                        ? following == null : upcomingShorts.get(1).equals(following)))) {
+            upcomingShorts.clear();
+            if (next != null) upcomingShorts.add(next);
+            if (following != null && !following.equals(next)) upcomingShorts.add(following);
+            attemptedShorts.retainAll(upcomingShorts);
+            var entries = preparedShorts.entrySet().iterator();
+            while (entries.hasNext()) {
+                var entry = entries.next();
+                if (!upcomingShorts.contains(entry.getKey())) {
+                    discardBufferedShort(entry.getValue());
+                    entries.remove();
+                }
+            }
+        }
+        prepareAvailableShort();
+    }
+
+    private void prepareAvailableShort() {
+        if (!shortClipMode || audioOnly || loading || preparingShortUrl != null || player == null
+                || player.getPlaybackState() != Player.STATE_READY) return;
+        for (String url : upcomingShorts) {
+            if (attemptedShorts.add(url)) {
+                resolveUpcomingShort(url);
+                return;
+            }
+        }
+    }
+
+    private void resolveUpcomingShort(@NonNull String url) {
         preparingShortUrl = url;
         YouTubeRepository.loadVideo(url, new YouTubeRepository.Callback<>() {
             @Override public void onSuccess(@NonNull ExtractedVideo result) {
@@ -154,11 +203,14 @@ public final class PlaybackService extends MediaSessionService {
                 preparingShortUrl = null;
                 if (waiter != null) {
                     waiter.onSuccess(result);
-                } else if (shortClipMode) {
-                    preparedShortUrl = url;
-                    preparedShort = result;
-                    preparedShortAt = android.os.SystemClock.elapsedRealtime();
-                    bufferNextShort(result);
+                } else if (shortClipMode && !audioOnly && upcomingShorts.contains(url)
+                        && !url.equals(pendingUrl)) {
+                    var entry = new PreparedShort(result);
+                    preparedShorts.put(url, entry);
+                    bufferShort(entry, upcomingShorts.indexOf(url) + 1);
+                    prepareAvailableShort();
+                } else {
+                    prepareAvailableShort();
                 }
             }
 
@@ -168,6 +220,8 @@ public final class PlaybackService extends MediaSessionService {
                 preparingShortUrl = null;
                 if (waiter != null && url.equals(pendingUrl) && loading) {
                     YouTubeRepository.loadVideo(url, waiter);
+                } else {
+                    prepareAvailableShort();
                 }
             }
         });
@@ -289,12 +343,34 @@ public final class PlaybackService extends MediaSessionService {
                 .build();
 
         DefaultPreloadManager.Builder preloadBuilder = new DefaultPreloadManager.Builder(this,
-                index -> index == 1
+                index -> index > 0
                         ? DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(1_000L)
                         : DefaultPreloadManager.PreloadStatus.PRELOAD_STATUS_NOT_PRELOADED)
                 .setLoadControl(loadControl)
                 .setDataSourceFactory(dataSourceFactory);
         shortsPreloader = preloadBuilder.build();
+        shortsPreloader.addListener(new PreloadManagerListener() {
+            @Override public void onCompleted(@NonNull MediaItem item) {
+                for (var entry : preparedShorts.entrySet()) {
+                    MediaSource source = entry.getValue().source;
+                    if (source != null && item.equals(source.getMediaItem())) {
+                        Log.d("TPShorts", "Short startup buffer ready "
+                                + (upcomingShorts.indexOf(entry.getKey()) + 1) + "/2");
+                        break;
+                    }
+                }
+            }
+
+            @Override public void onError(@NonNull PreloadException error) {
+                for (PreparedShort entry : preparedShorts.values()) {
+                    if (entry.source != null && error.mediaItem.equals(entry.source.getMediaItem())) {
+                        discardBufferedShort(entry);
+                        break;
+                    }
+                }
+            }
+        });
+
         player = preloadBuilder.buildExoPlayer(new ExoPlayer.Builder(this)
                 .setSeekBackIncrementMs(10_000L)
                 .setSeekForwardIncrementMs(10_000L)
@@ -736,8 +812,6 @@ public final class PlaybackService extends MediaSessionService {
         shortClipMode = enabled;
         if (!enabled) {
             clearShortBuffer();
-            preparedShort = null;
-            preparedShortUrl = null;
         }
         if (player != null) {
             player.setRepeatMode((repeatOne || enabled) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
@@ -834,15 +908,21 @@ public final class PlaybackService extends MediaSessionService {
                 notifyListeners();
             }
         };
-        if (shortClipMode && !retry && url.equals(preparedShortUrl) && preparedShort != null
-                && android.os.SystemClock.elapsedRealtime() - preparedShortAt < 60_000L) {
-            var result = preparedShort;
-            preparedShort = null;
-            preparedShortUrl = null;
-            callback.onSuccess(result);
+        PreparedShort prepared = shortClipMode && !retry ? preparedShorts.remove(url) : null;
+        if (prepared != null && android.os.SystemClock.elapsedRealtime()
+                - prepared.preparedAt < SHORT_PREPARATION_TTL_MS) {
+            shortBeingOpened = prepared;
+            try {
+                callback.onSuccess(prepared.video);
+            } finally {
+                discardBufferedShort(prepared);
+                shortBeingOpened = null;
+            }
         } else if (shortClipMode && !retry && url.equals(preparingShortUrl)) {
+            discardBufferedShort(prepared);
             preparingShortWaiter = callback;
         } else {
+            discardBufferedShort(prepared);
             YouTubeRepository.loadVideo(url, callback);
         }
     }
@@ -1200,18 +1280,18 @@ public final class PlaybackService extends MediaSessionService {
         MediaSource subtitleSource = createActiveSubtitleSource();
         MediaSource prefetched = null;
         MediaSource previouslyAdopted = adoptedShortSource;
+        var prepared = shortBeingOpened;
         if (shortClipMode && startPositionMs == 0L && subtitleSource == null && shortsPreloader != null
-                && preloadedShort == currentVideo && preloadedShortSource != null
-                && preloadedQualityIndex == safeIdx && currentAudioTrackIndex == 0) {
-            prefetched = shortsPreloader.getMediaSource(preloadedShortSource.getMediaItem());
+                && prepared != null && prepared.video == currentVideo && prepared.source != null
+                && prepared.qualityIndex == safeIdx && currentAudioTrackIndex == 0) {
+            prefetched = shortsPreloader.getMediaSource(prepared.source.getMediaItem());
         }
         MediaSource source = prefetched != null ? prefetched
                 : buildVideoSource(currentVideo, safeIdx, getActiveAudioTrack(), subtitleSource);
         if (prefetched != null) {
             Log.d("TPShorts", "Handing off prepared Shorts source to player");
-            adoptedShortSource = preloadedShortSource;
-            preloadedShortSource = null;
-            preloadedShort = null;
+            adoptedShortSource = prepared.source;
+            prepared.source = null;
         } else {
             adoptedShortSource = null;
         }

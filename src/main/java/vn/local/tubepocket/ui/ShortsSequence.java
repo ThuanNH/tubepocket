@@ -58,7 +58,7 @@ final class ShortsSequence {
         int next = index + direction;
         return isActive() && next >= 0 && next < urls.size();
     }
-    String peekNext() { return canMove(1) ? urls.get(index + 1) : null; }
+    String peekAhead(int offset) { return offset > 0 && canMove(offset) ? urls.get(index + offset) : null; }
 
     String move(int direction) {
         if ((direction != -1 && direction != 1) || !canMove(direction)) return null;
