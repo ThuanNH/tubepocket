@@ -121,6 +121,21 @@
                 android:minHeight="48dp" />
 
             <ImageButton
+                android:id="@+id/btn_search"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_search_action"
+                android:clickable="true"
+                android:contentDescription="@string/tp_search"
+                android:focusable="true"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_search_action"
+                android:tint="@color/tp_accent"
+                android:tooltipText="@string/tp_search" />
+
+            <ImageButton
                 android:id="@+id/btn_voice_search"
                 android:layout_width="48dp"
                 android:layout_height="wrap_content"
@@ -149,17 +164,6 @@
                 android:textStyle="bold"
                 android:minHeight="48dp" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_search"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:minWidth="46dp"
-                android:paddingHorizontal="10dp"
-                android:text="@string/tp_search"
-                android:textAllCaps="false"
-                android:minHeight="48dp"
-                android:textSize="14sp" />
         </LinearLayout>
 
         <LinearLayout
