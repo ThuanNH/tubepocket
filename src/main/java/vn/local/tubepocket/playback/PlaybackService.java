@@ -746,6 +746,7 @@ public final class PlaybackService extends MediaSessionService {
 
     public void playShortClip(@NonNull String url) {
         // Leave any saved queue unchanged and loop this single clip independently of the global preference.
+        queueOnly = false;
         setShortClipMode(true);
         loadAndPlayWithStateInternal(url, 0L, true, false, null, null, false);
         if (loading && player != null) player.pause();

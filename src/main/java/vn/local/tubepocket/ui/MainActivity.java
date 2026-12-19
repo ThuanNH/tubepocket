@@ -656,8 +656,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         boolean isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
         if (isLandscape && !fullscreen && !programmaticLandscapeExit) {
-            if (!activateShortsMode()) applyFullscreenUi(true);
-            else setFullscreen(true);
+            if (!isKnownShort(service.getCurrentVideo().item)) applyFullscreenUi(true);
         } else if (!isLandscape) {
             programmaticLandscapeExit = false;
             if (fullscreen && !portraitFullscreen) setFullscreen(false);
@@ -1704,6 +1703,27 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         return false;
     }
 
+    private void openShortViewer(@NonNull VideoItem item) {
+        resetShortFeed();
+        if (shortsViewer.begin(item, shortVideos) == null) return;
+        pendingLaunchUrl = null;
+        pendingShortcutId = null;
+        pendingShortUrl = shortsViewer.current();
+        // Enter the dedicated portrait viewport before the first frame arrives.
+        setFullscreen(true);
+        if (pendingShortUrl != null) launchShortClip(pendingShortUrl);
+    }
+
+    private boolean isFullShortView() {
+        return fullscreen && shortsViewer.isActive();
+    }
+
+    private void updateVideoFraming() {
+        mainPlayerView.setResizeMode(isFullShortView() && !isInPictureInPictureMode()
+                ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                : AspectRatioFrameLayout.RESIZE_MODE_FIT);
+    }
+
     private boolean activateShortsMode() {
         if (shortsViewer.isActive()) return true;
         if (service == null || service.isLoading() || service.isAudioOnly()
@@ -1852,6 +1872,14 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void playUrlLocally(@NonNull String url, boolean fromQueue) {
         if (url.isEmpty()) return;
+        if (!fromQueue && !isInPictureInPictureMode()) {
+            VideoItem item = new VideoItem(url, "", "", null, -1);
+            if (isKnownShort(item)) {
+                openShortViewer(item);
+                return;
+            }
+        }
+        if (isFullShortView()) setFullscreen(false);
         if (mainAppBar != null && !fullscreen && !isInPictureInPictureMode()) {
             mainAppBar.setExpanded(true, true);
         }
@@ -3367,7 +3395,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
                     @Override
                     public boolean onScale(@NonNull ScaleGestureDetector detector) {
-                        if (!fullscreen) return false;
+                        if (!fullscreen || isFullShortView()) return false;
                         float factor = detector.getScaleFactor();
                         if (factor > 1.08f) {
                             mainPlayerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
@@ -3559,7 +3587,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             pendingShortUrl = null;
             if (service != null) service.setShortClipMode(false);
             if (wasShort) hideGestureBadgeNow();
-            programmaticLandscapeExit = getResources().getConfiguration().orientation
+            programmaticLandscapeExit = wasShort || getResources().getConfiguration().orientation
                     == Configuration.ORIENTATION_LANDSCAPE;
             applyFullscreenUi(false);
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
@@ -3595,8 +3623,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             controller.hide(WindowInsetsCompat.Type.systemBars());
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars());
-            mainPlayerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         }
+        updateVideoFraming();
 
         int nonPlayerVis = enable ? View.GONE : View.VISIBLE;
         topHeaderContainer.setVisibility(nonPlayerVis);
@@ -3633,6 +3661,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         listContainer.setVisibility(vis);
         updateAppBarForFullOverlay(inPip);
+        updateVideoFraming();
 
         if (inPip) {
             mobileControls.setVisibility(View.GONE);
@@ -4715,7 +4744,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             pendingShortcutId = shortcutId;
             return;
         }
-        if ((shortcutId == null || shortcutId.isEmpty()) && isConnectedToCarReceiver()) {
+        if ((shortcutId == null || shortcutId.isEmpty())
+                && (isConnectedToCarReceiver() || isKnownShort(new VideoItem(url, "", "", null, -1)))) {
             pendingMiniPlayerAfterLoad = false;
             playUrl(url);
             return;
