@@ -3570,10 +3570,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 ? measuredWidth
                 : dm.widthPixels;
         float aspect = resolveCurrentVideoAspectRatio();
-        int idealHeight = Math.round(width / aspect);
-        int minHeight = Math.round(180f * dm.density);
-        int maxHeight = Math.max(minHeight, Math.round(dm.heightPixels * 0.56f));
-        return Math.max(minHeight, Math.min(maxHeight, idealHeight));
+        // Size the inline tray to the video, not an arbitrary minimum that adds a black border.
+        float pageShare = dm.widthPixels > dm.heightPixels ? 0.62f : 0.56f;
+        return PlayerBounds.inlineHeight(width, Math.round(dm.heightPixels * pageShare), aspect);
     }
 
     private void updateNonFullscreenPlayerHeight() {
