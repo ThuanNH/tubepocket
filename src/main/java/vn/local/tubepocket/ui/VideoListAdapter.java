@@ -25,6 +25,7 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
     public interface Listener {
         void onItemClick(@NonNull VideoItem item);
         void onActionClick(@NonNull VideoItem item);
+        void onTitleClick(@NonNull View anchor, @NonNull VideoItem item);
         default void onItemLongClick(@NonNull VideoItem item) {}
     }
 
@@ -133,6 +134,8 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
                 .into(holder.thumbnail);
 
         holder.itemView.setOnClickListener(v -> listener.onItemClick(item));
+        holder.title.setOnClickListener(v -> listener.onTitleClick(v, item));
+        holder.title.setOnLongClickListener(v -> holder.itemView.performLongClick());
         holder.itemView.setOnLongClickListener(v -> {
             listener.onItemLongClick(item);
             return true;

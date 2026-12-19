@@ -15,12 +15,21 @@ final class ShortsSequence {
 
     String begin(VideoItem opened, List<VideoItem> source) {
         clear();
-        append(source);
-        index = urls.indexOf(opened.url);
-        if (index < 0) {
-            add(opened);
-            index = urls.indexOf(opened.url);
+        String openedKey = key(opened);
+        for (VideoItem candidate : source) {
+            if (key(candidate).equals(openedKey)) {
+                append(source);
+                for (int i = 0; i < urls.size(); i++) {
+                    if (key(urls.get(i)).equals(openedKey)) {
+                        index = i;
+                        return current();
+                    }
+                }
+            }
         }
+        add(opened);
+        append(source);
+        index = 0;
         return current();
     }
 
@@ -29,7 +38,16 @@ final class ShortsSequence {
     }
 
     private void add(VideoItem item) {
-        if (item != null && !item.url.isEmpty() && seen.add(item.url)) urls.add(item.url);
+        if (!item.url.isEmpty() && seen.add(key(item))) urls.add(item.url);
+    }
+
+    private static String key(VideoItem item) {
+        return key(item.url);
+    }
+
+    private static String key(String url) {
+        String id = VideoItem.extractVideoId(url);
+        return id != null ? id : url;
     }
 
     boolean isActive() { return index >= 0; }
@@ -40,6 +58,8 @@ final class ShortsSequence {
         int next = index + direction;
         return isActive() && next >= 0 && next < urls.size();
     }
+    String peekNext() { return canMove(1) ? urls.get(index + 1) : null; }
+
     String move(int direction) {
         if ((direction != -1 && direction != 1) || !canMove(direction)) return null;
         index += direction;

@@ -45,6 +45,11 @@ public final class VideoItem {
 
     @Nullable
     public String extractVideoId() {
+        return extractVideoId(url);
+    }
+
+    @Nullable
+    public static String extractVideoId(@NonNull String url) {
         Matcher m = VIDEO_ID_PATTERN.matcher(url);
         return m.find() ? m.group(1) : null;
     }

@@ -1,0 +1,4 @@
+<resources>
+    <string name="tp_remux_incompatible">Compatible video and audio could not be combined.</string>
+    <string name="tp_remux_protected">Protected tracks cannot be downloaded.</string>
+</resources>

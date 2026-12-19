@@ -23,6 +23,8 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import okhttp3.Call;
 import okhttp3.HttpUrl;
@@ -46,12 +48,16 @@ public final class OfflineStore {
         thread.setDaemon(true);
         return thread;
     });
+    private static final Pattern FULL_RANGE = Pattern.compile("bytes 0-(\\d+)/(\\d+)");
     private static volatile long bytesRead;
     private static volatile long totalBytes = -1L;
+    private static volatile int phaseBase;
+    private static volatile int phaseSpan = 100;
 
     public static int percent() {
         long total = totalBytes;
-        return total <= 0 ? -1 : (int) Math.min(100, bytesRead * 100L / total);
+        return total <= 0 ? (phaseBase == 0 ? -1 : phaseBase)
+                : phaseBase + (int) Math.min(phaseSpan, bytesRead * phaseSpan / total);
     }
     private static final Object LOCK = new Object();
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
@@ -73,7 +79,16 @@ public final class OfflineStore {
                 }
                 throw new IOException("Download redirect did not resolve.");
             }).build();
-    @Nullable private static Call running;
+    @Nullable private static DownloadSession running;
+
+    private static final class DownloadSession {
+        volatile boolean cancelled;
+        @Nullable Call call; // Guarded by LOCK.
+
+        void check() throws IOException {
+            if (cancelled) throw new IOException("Download cancelled.");
+        }
+    }
     private static boolean busy;
 
     public static final class Entry {
@@ -104,7 +119,11 @@ public final class OfflineStore {
     }
 
     public static void cancel() {
-        synchronized (LOCK) { if (running != null) running.cancel(); }
+        synchronized (LOCK) {
+            if (running == null) return;
+            running.cancelled = true;
+            if (running.call != null) running.call.cancel();
+        }
     }
 
     public static boolean supportsUrl(@Nullable String raw) {
@@ -119,8 +138,52 @@ public final class OfflineStore {
     public static boolean start(@NonNull Context context, @NonNull VideoItem item,
             @NonNull String source, @NonNull String quality, boolean audioOnly,
             @NonNull Listener listener) {
-        if (!supportsUrl(source)) return false;
+        return start(context, item, source, null, quality, audioOnly, listener);
+    }
+
+    public static boolean start(@NonNull Context context, @NonNull VideoItem item,
+            @NonNull String source, @Nullable String mateAudio, @NonNull String quality,
+            boolean audioOnly, @NonNull Listener listener) {
+        if (!supportsUrl(source) || (mateAudio != null && (audioOnly || !supportsUrl(mateAudio)))) return false;
         File dir = directory(context);
+        DownloadSession session = new DownloadSession();
+        synchronized (LOCK) {
+            if (busy) return false;
+            busy = true;
+            running = session;
+            setPhase(0, mateAudio == null ? 100 : 45);
+        }
+        WORK.execute(() -> download(dir, item, quality, audioOnly, source, mateAudio, session, listener));
+        return true;
+    }
+
+    private static void setPhase(int base, int span) {
+        totalBytes = -1L;
+        bytesRead = 0L;
+        phaseBase = base;
+        phaseSpan = span;
+    }
+
+    private static long completeBodyLength(Response response, ResponseBody body) throws IOException {
+        long length = body.contentLength();
+        if (response.code() == 200) return length;
+        // A 206 is complete only when the server explicitly supplied every byte in one response.
+        if (response.code() == 206) {
+            Matcher match = FULL_RANGE.matcher(response.header("Content-Range", ""));
+            if (match.matches()) {
+                try {
+                    long last = Long.parseLong(match.group(1));
+                    long total = Long.parseLong(match.group(2));
+                    if (total > 0 && last == total - 1 && (length < 0 || length == total)) return total;
+                } catch (NumberFormatException ignored) { }
+            }
+        }
+        throw new IOException("Download source unavailable (HTTP " + response.code() + ").");
+    }
+
+    private static long transfer(File dir, File path, String source, boolean audio, boolean strictMp4,
+                                 long limit, DownloadSession session) throws IOException {
+        if (limit <= 0) throw new IOException("The source exceeds 512 MB.");
         Request request = new Request.Builder().url(source).get()
                 .header("Accept-Encoding", "identity")
                 .header("User-Agent", org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
@@ -128,14 +191,47 @@ public final class OfflineStore {
                 .build();
         Call call = HTTP.newCall(request);
         synchronized (LOCK) {
-            if (busy) return false;
-            busy = true;
-            running = call;
-            bytesRead = 0L;
-            totalBytes = -1L;
+            session.check();
+            session.call = call;
         }
-        WORK.execute(() -> download(dir, item, quality, audioOnly, call, listener));
-        return true;
+        try (Response response = call.execute()) {
+            ResponseBody body = response.body();
+            if (body == null) throw new IOException("Download source unavailable (HTTP " + response.code() + ").");
+            long expected = completeBodyLength(response, body);
+            String type = response.header("Content-Type", "").toLowerCase(Locale.ROOT);
+            boolean binary = type.startsWith("application/octet-stream");
+            boolean media = strictMp4
+                    ? (audio ? type.startsWith("audio/mp4") || type.startsWith("audio/m4a")
+                              || type.startsWith("audio/x-m4a")
+                             : type.startsWith("video/mp4"))
+                    : type.startsWith(audio ? "audio/" : "video/");
+            if (!(binary || media)) throw new IOException("The source did not return a media file.");
+            totalBytes = expected;
+            if (expected > limit || (expected > 0 && expected > dir.getUsableSpace() - FREE_RESERVE))
+                throw new IOException("Not enough space or the source exceeds 512 MB.");
+            long total = 0L;
+            long nextSpaceCheck = 4L * 1024L * 1024L;
+            try (FileOutputStream out = new FileOutputStream(path); InputStream in = body.byteStream()) {
+                byte[] buffer = new byte[64 * 1024];
+                for (int count; (count = in.read(buffer)) != -1;) {
+                    session.check();
+                    total += count;
+                    if (total > limit) throw new IOException("The source exceeds 512 MB.");
+                    if (total >= nextSpaceCheck) {
+                        if (dir.getUsableSpace() < FREE_RESERVE) throw new IOException("Not enough space.");
+                        nextSpaceCheck = total + 4L * 1024L * 1024L;
+                    }
+                    out.write(buffer, 0, count);
+                    bytesRead = total;
+                }
+                out.getFD().sync();
+            }
+            if (total < 1 || (expected >= 0 && total != expected))
+                throw new IOException("The media transfer did not complete.");
+            return total;
+        } finally {
+            synchronized (LOCK) { if (session.call == call) session.call = null; }
+        }
     }
 
     private static String entryKey(VideoItem item, String quality, boolean audioOnly) {
@@ -161,52 +257,49 @@ public final class OfflineStore {
     }
 
     private static void download(File dir, VideoItem item, String quality, boolean audioOnly,
-                                 Call call, Listener listener) {
+                                 String source, @Nullable String mateAudio, DownloadSession session, Listener listener) {
         String id = UUID.randomUUID().toString();
         File partial = new File(dir, id + ".part");
+        File videoTmp = new File(dir, id + ".vpart");
+        File audioTmp = new File(dir, id + ".apart");
         File media = new File(dir, id + ".media");
         File meta = new File(dir, id + ".json");
         File pendingMeta = new File(dir, id + ".index");
         boolean success = false;
         String message;
         try {
+            session.check();
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot open offline storage.");
             if (alreadySaved(dir, item, quality, audioOnly)) throw new IOException("Already in Offline downloads.");
             if (dir.getUsableSpace() < FREE_RESERVE) throw new IOException("Not enough storage.");
-            try (Response response = call.execute()) {
-                ResponseBody body = response.body();
-                if (response.code() != 200 || body == null)
-                    throw new IOException("Download source unavailable (HTTP " + response.code() + ").");
-                String type = response.header("Content-Type", "").toLowerCase(Locale.ROOT);
-                if (!(type.startsWith(audioOnly ? "audio/" : "video/")
-                        || type.startsWith("application/octet-stream")))
-                    throw new IOException("The source did not return a media file.");
-                long expected = body.contentLength();
-                totalBytes = expected;
-                if (expected > MAX_BYTES || (expected > 0 && expected > dir.getUsableSpace() - FREE_RESERVE))
-                    throw new IOException("Not enough space or the source exceeds 512 MB.");
-                long total = 0;
-                long nextSpaceCheck = 4L * 1024L * 1024L;
-                try (FileOutputStream out = new FileOutputStream(partial);
-                     InputStream in = body.byteStream()) {
-                    byte[] buffer = new byte[64 * 1024];
-                    for (int count; (count = in.read(buffer)) != -1;) {
-                        if (call.isCanceled()) throw new IOException("Cancelled.");
-                        total += count;
-                        if (total > MAX_BYTES) throw new IOException("The source exceeds 512 MB.");
-                        if (total >= nextSpaceCheck) {
-                            if (dir.getUsableSpace() < FREE_RESERVE) throw new IOException("Not enough space.");
-                            nextSpaceCheck = total + 4L * 1024L * 1024L;
-                        }
-                        out.write(buffer, 0, count);
-                        bytesRead = total;
+            if (mateAudio == null) {
+                transfer(dir, partial, source, audioOnly, false, MAX_BYTES, session);
+            } else {
+                long videoLength = transfer(dir, videoTmp, source, false, true, MAX_BYTES, session);
+                setPhase(45, 45);
+                long audioLength = transfer(dir, audioTmp, mateAudio, true, true, MAX_BYTES - videoLength, session);
+                long sourceLength = videoLength + audioLength;
+                if (dir.getUsableSpace() - FREE_RESERVE < sourceLength + 1024L * 1024L)
+                    throw new IOException("Not enough space.");
+                setPhase(90, 9);
+                totalBytes = sourceLength;
+                final long[] nextSpaceCheck = {4L * 1024L * 1024L};
+                OfflineMp4.mux(videoTmp, audioTmp, partial, written -> {
+                    session.check();
+                    if (written > MAX_BYTES) throw new IOException("The source exceeds 512 MB.");
+                    if (written >= nextSpaceCheck[0]) {
+                        if (dir.getUsableSpace() < FREE_RESERVE) throw new IOException("Not enough space.");
+                        nextSpaceCheck[0] = written + 4L * 1024L * 1024L;
                     }
-                    out.getFD().sync();
+                    bytesRead = written;
+                });
+                if (partial.length() <= 0) throw new IOException(OfflineMp4.INCOMPATIBLE);
+                if (partial.length() > MAX_BYTES) throw new IOException("The source exceeds 512 MB.");
+                try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(partial, "rw")) {
+                    file.getFD().sync();
                 }
-                if (total < 1 || (expected >= 0 && total != expected))
-                    throw new IOException("The media transfer did not complete.");
             }
-            if (call.isCanceled()) throw new IOException("Cancelled.");
+            session.check();
             JSONObject rec = new JSONObject().put("id", id).put("title", item.title)
                     .put("uploader", item.uploader).put("url", item.url)
                     .put("duration", item.durationSeconds).put("quality", quality)
@@ -215,15 +308,21 @@ public final class OfflineStore {
                 out.write(rec.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
-            if (!partial.renameTo(media) || !pendingMeta.renameTo(meta))
-                throw new IOException("Could not save the finished download.");
+            // Commit the completed file and index together from the reader's point of view.
+            synchronized (LOCK) {
+                session.check();
+                if (!partial.renameTo(media) || !pendingMeta.renameTo(meta))
+                    throw new IOException("Could not save the finished download.");
+            }
             success = true;
             message = "Saved to Offline downloads.";
         } catch (Exception error) {
-            message = call.isCanceled() ? "Download cancelled."
+            message = session.cancelled ? "Download cancelled."
                     : error instanceof IOException && error.getMessage() != null
                         && !error.getMessage().contains("http") ? error.getMessage() : "Download did not finish.";
         } finally {
+            videoTmp.delete();
+            audioTmp.delete();
             if (!success) {
                 partial.delete();
                 media.delete();

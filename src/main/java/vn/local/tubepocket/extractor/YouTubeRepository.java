@@ -333,6 +333,11 @@ public final class YouTubeRepository {
         String canonicalUrl = nonEmpty(info.getUrl(), fallbackUrl);
         String thumb = bestThumbnail(info.getThumbnails());
         String videoId = extractVideoId(info.getId(), canonicalUrl);
+        String requestedPath = android.net.Uri.parse(fallbackUrl).getPath();
+        if (requestedPath != null && requestedPath.startsWith("/shorts/")
+                && videoId != null && videoId.matches("[A-Za-z0-9_-]{11}")) {
+            canonicalUrl = "https://www.youtube.com/shorts/" + videoId;
+        }
         String uploadDateTimeText = formatUploadDateTime(
                 info.getUploadDate(), info.getTextualUploadDate());
         VideoItem item = new VideoItem(
@@ -375,6 +380,8 @@ public final class YouTubeRepository {
             return Integer.compare(aBr, bBr);
         });
 
+        // Only already-issued ordinary progressive files, not manifests or protected transports.
+        String offlineAacUrl = findOriginalOfflineAac(info.getAudioStreams());
         Map<String, ExtractedVideo.QualityOption> offlineMuxed = new LinkedHashMap<>();
         for (VideoStream vs : candidates) {
             if (vs == null || vs.getDeliveryMethod() != DeliveryMethod.PROGRESSIVE_HTTP) continue;
@@ -389,10 +396,20 @@ public final class YouTubeRepository {
             String res = nonEmpty(vs.getResolution(), height > 0 ? height + "p" : "Video");
             String label = vs.getFps() > 30 && res.matches("\\d+p") ? res + vs.getFps() : res;
 
-            if (!needsAudio && vs.getFormat() == MediaFormat.MPEG_4) {
-                offlineMuxed.putIfAbsent(label, new ExtractedVideo.QualityOption(
-                        label, describeVideoCodec(vs), videoUrl, null,
-                        vs.getItagItem(), false, height, width));
+            if (vs.isUrl() && vs.getFormat() == MediaFormat.MPEG_4
+                    && vn.local.tubepocket.playback.OfflineStore.supportsUrl(videoUrl)) {
+                // Prefer a supplied one-file version for the same quality when possible.
+                ExtractedVideo.QualityOption existing = offlineMuxed.get(label);
+                if (!needsAudio && (existing == null || existing.audioUrl != null)) {
+                    offlineMuxed.put(label, new ExtractedVideo.QualityOption(
+                            label, describeVideoCodec(vs), videoUrl, null,
+                            vs.getItagItem(), false, height, width));
+                } else if (needsAudio && existing == null && offlineAacUrl != null
+                        && describeVideoCodec(vs).toLowerCase(Locale.ROOT).startsWith("avc")) {
+                    offlineMuxed.put(label, new ExtractedVideo.QualityOption(
+                            label, describeVideoCodec(vs), videoUrl, offlineAacUrl,
+                            vs.getItagItem(), false, height, width));
+                }
             }
             if (!byLabel.containsKey(label)) {
                 byLabel.put(label, new ExtractedVideo.QualityOption(
@@ -842,6 +859,30 @@ public final class YouTubeRepository {
             return as.getCodec();
         }
         return as.getFormat() != null ? as.getFormat().name() : "unknown";
+    }
+
+    @Nullable
+    private static String findOriginalOfflineAac(@Nullable List<AudioStream> streams) {
+        if (streams == null) return null;
+        AudioStream best = null;
+        for (AudioStream candidate : streams) {
+            if (candidate == null || !candidate.isUrl()
+                    || candidate.getDeliveryMethod() != DeliveryMethod.PROGRESSIVE_HTTP
+                    || candidate.getFormat() != MediaFormat.M4A
+                    || !vn.local.tubepocket.playback.OfflineStore.supportsUrl(candidate.getContent())) continue;
+            String codec = candidate.getCodec();
+            if (codec != null && !codec.isEmpty() && !codec.toLowerCase(Locale.ROOT).startsWith("mp4a.40"))
+                continue;
+            AudioTrackType type = candidate.getAudioTrackType();
+            if (type != null && type != AudioTrackType.ORIGINAL) continue;
+            boolean original = type == AudioTrackType.ORIGINAL;
+            boolean previousOriginal = best != null && best.getAudioTrackType() == AudioTrackType.ORIGINAL;
+            if (best == null || (original && !previousOriginal)
+                    || (original == previousOriginal && candidate.getAverageBitrate() > best.getAverageBitrate())) {
+                best = candidate;
+            }
+        }
+        return best == null ? null : best.getContent();
     }
 
     @NonNull

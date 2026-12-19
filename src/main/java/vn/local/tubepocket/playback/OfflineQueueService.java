@@ -40,11 +40,13 @@ public final class OfflineQueueService extends Service {
         public final VideoItem item;
         public final String quality;
         private final String source;
+        @Nullable private final String mateAudio;
         private final boolean audio;
 
-        Job(VideoItem item, String source, String quality, boolean audio) {
+        Job(VideoItem item, String source, @Nullable String mateAudio, String quality, boolean audio) {
             this.item = item;
             this.source = source;
+            this.mateAudio = mateAudio;
             this.quality = quality;
             this.audio = audio;
         }
@@ -73,12 +75,18 @@ public final class OfflineQueueService extends Service {
     }
 
     public static boolean enqueue(Context context, VideoItem item, String source, String quality, boolean audio) {
-        if (!OfflineStore.supportsUrl(source) || WAITING.size() + (current != null ? 1 : 0) >= MAX_JOBS)
+        return enqueue(context, item, source, null, quality, audio);
+    }
+
+    public static boolean enqueue(Context context, VideoItem item, String source, @Nullable String mateAudio,
+                                  String quality, boolean audio) {
+        if (!OfflineStore.supportsUrl(source) || (mateAudio != null && (audio || !OfflineStore.supportsUrl(mateAudio)))
+                || WAITING.size() + (current != null ? 1 : 0) >= MAX_JOBS)
             return false;
         for (Job job : snapshot()) {
             if (job.item.url.equals(item.url) && job.quality.equals(quality)) return false;
         }
-        Job job = new Job(item, source, quality, audio);
+        Job job = new Job(item, source, mateAudio, quality, audio);
         WAITING.addLast(job);
         try {
             context.startForegroundService(new Intent(context, OfflineQueueService.class));
@@ -180,7 +188,7 @@ public final class OfflineQueueService extends Service {
         }
         Job job = WAITING.removeFirst();
         current = job;
-        if (OfflineStore.start(this, job.item, job.source, job.quality, job.audio, (success, message) -> {
+        if (OfflineStore.start(this, job.item, job.source, job.mateAudio, job.quality, job.audio, (success, message) -> {
             if (stopped || current != job) return;
             current = null;
             Toast.makeText(getApplicationContext(), localizedResult(success, message), Toast.LENGTH_SHORT).show();
@@ -223,6 +231,8 @@ public final class OfflineQueueService extends Service {
             case "The source exceeds 512 MB." -> text(R.string.tp_download_size_limit);
             case "The media transfer did not complete." -> text(R.string.tp_download_incomplete);
             case "Could not save the finished download." -> text(R.string.tp_download_save_failed);
+            case OfflineMp4.INCOMPATIBLE -> text(R.string.tp_remux_incompatible);
+            case OfflineMp4.PROTECTED -> text(R.string.tp_remux_protected);
             case "Download did not finish." -> text(R.string.tp_download_failed);
             default -> {
                 java.util.regex.Matcher http = java.util.regex.Pattern

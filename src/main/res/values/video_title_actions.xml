@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tp_copy_video_link">Copy video link</string>
+    <string name="tp_copy_video_id">Copy video ID</string>
+    <string name="tp_copied_video_link">Video link copied</string>
+    <string name="tp_copied_video_id">Video ID copied</string>
+    <string name="tp_refresh_video">Refresh video</string>
+    <string name="tp_shorts_retry">Could not load more Shorts. Swipe up to retry.</string>
+</resources>

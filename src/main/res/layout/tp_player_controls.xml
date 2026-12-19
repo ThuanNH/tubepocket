@@ -22,7 +22,17 @@
                 android:scaleType="center"
                 android:contentDescription="@string/tp_phone_close_video"
                 android:src="@drawable/tp_phone_down" />
-        <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <TextView
+            android:id="@+id/tp_fullscreen_title"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:background="?attr/selectableItemBackground" />
             <ImageButton
                 android:id="@+id/tp_phone_cc"
                 android:layout_width="48dp"

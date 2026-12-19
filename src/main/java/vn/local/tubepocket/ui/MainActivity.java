@@ -321,6 +321,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private boolean bound;
     private final ShortsSequence shortsViewer = new ShortsSequence();
     @Nullable private String pendingShortUrl;
+    private boolean nextShortRequested;
+    private boolean programmaticLandscapeExit;
     @Nullable private String pendingLaunchUrl;
     @Nullable private String pendingShortcutId;
     @Nullable private String pendingPlaylistUrl;
@@ -645,10 +647,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             return;
         }
         boolean isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
-        if (isLandscape && !fullscreen) {
-            applyFullscreenUi(true);
-        } else if (!isLandscape && fullscreen && !portraitFullscreen) {
-            applyFullscreenUi(false);
+        if (isLandscape && !fullscreen && !programmaticLandscapeExit) {
+            if (!activateShortsMode()) applyFullscreenUi(true);
+            else setFullscreen(true);
+        } else if (!isLandscape) {
+            programmaticLandscapeExit = false;
+            if (fullscreen && !portraitFullscreen) setFullscreen(false);
         }
         if (!fullscreen) {
             updateNonFullscreenPlayerHeight();
@@ -859,8 +863,19 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         adapter = new VideoListAdapter(new VideoListAdapter.Listener() {
             @Override
             public void onItemClick(@NonNull VideoItem item) {
-                if (selectedTab == TAB_SHORTS) openShortsViewer(item);
-                else playUrl(item.url, selectedTab == TAB_QUEUE);
+                playUrl(item.url, selectedTab == TAB_QUEUE);
+            }
+
+            @Override
+            public void onTitleClick(@NonNull View anchor, @NonNull VideoItem item) {
+                PopupMenu menu = new PopupMenu(MainActivity.this, anchor);
+                boolean fromQueue = selectedTab == TAB_QUEUE;
+                menu.getMenu().add(R.string.tp_play_video).setOnMenuItemClickListener(action -> {
+                    playUrl(item.url, fromQueue);
+                    return true;
+                });
+                addCopyActions(menu, item.extractVideoId(), item.url);
+                menu.show();
             }
 
             @Override
@@ -926,7 +941,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (btnRefresh != null) {
             btnRefresh.setOnClickListener(v -> handleRefreshAction());
         }
-        videoTitle.setOnClickListener(v -> showPlayingTitleMenu());
+        videoTitle.setOnClickListener(this::showPlayingTitleMenu);
+        mobileControls.findViewById(R.id.tp_fullscreen_title).setOnClickListener(this::showPlayingTitleMenu);
         if (btnQueueClear != null) {
             btnQueueClear.setOnClickListener(v -> confirmClearQueue());
         }
@@ -1110,10 +1126,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (shortsViewer.isActive()) {
-                    closeShortsViewer();
-                    return;
-                }
                 if (fullscreen) {
                     setFullscreen(false);
                     return;
@@ -1674,15 +1686,47 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         });
     }
 
-    private void openShortsViewer(@NonNull VideoItem opened) {
-        String url = shortsViewer.begin(opened, shortVideos);
-        if (url == null) return;
-        pendingLaunchUrl = null;
-        pendingShortcutId = null;
-        pendingShortUrl = url;
-        setFullscreen(true);
-        launchShortClip(url);
-        showGestureBadge(getString(R.string.tp_shorts_swipe_hint), true);
+    private boolean isKnownShort(@NonNull VideoItem item) {
+        if (item.url.contains("/shorts/")) return true;
+        String id = item.extractVideoId();
+        if (id == null) return false;
+        for (VideoItem shortItem : shortVideos) {
+            if (id.equals(shortItem.extractVideoId())) return true;
+        }
+        return false;
+    }
+
+    private boolean activateShortsMode() {
+        if (shortsViewer.isActive()) return true;
+        if (service == null || service.isLoading() || service.isAudioOnly()
+                || isConnectedToCarReceiver()) return false;
+        ExtractedVideo video = service.getCurrentVideo();
+        if (video == null || !isKnownShort(video.item)) return false;
+        ArrayList<VideoItem> available = new ArrayList<>(shortVideos);
+        for (VideoItem item : video.relatedVideos) {
+            if (item.url.contains("/shorts/")) available.add(item);
+        }
+        if (shortsViewer.begin(video.item, available) == null) return false;
+        service.setShortClipMode(true);
+        return true;
+    }
+
+    private void onShortFeedPageAvailable() {
+        if (!shortsViewer.isActive()) return;
+        shortsViewer.append(shortVideos);
+        if (nextShortRequested) {
+            if (shortsViewer.canMove(1)) {
+                nextShortRequested = false;
+                stepShorts(1);
+                return;
+            }
+            loadNextFeedIfNeeded(true);
+            if (!moreFeedLoading && !homeFeedLoading) {
+                nextShortRequested = false;
+                showGestureBadge(getString(R.string.tp_shorts_end), true);
+            }
+        }
+        updateMobileControls(getActivePlayer());
     }
 
     private void launchShortClip(@NonNull String url) {
@@ -1696,27 +1740,21 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private boolean stepShorts(int direction) {
         if (!fullscreen || !shortsViewer.isActive()) return false;
-        shortsViewer.append(shortVideos);
         String url = shortsViewer.move(direction);
+        nextShortRequested = false;
         if (url == null) {
-            if (direction > 0) loadNextFeedIfNeeded(true);
+            if (direction > 0) {
+                loadNextFeedIfNeeded(true);
+                nextShortRequested = moreFeedLoading || homeFeedLoading;
+            }
             int hint = direction < 0 ? R.string.tp_shorts_start
-                    : moreFeedLoading ? R.string.tp_shorts_loading : R.string.tp_shorts_end;
+                    : nextShortRequested ? R.string.tp_shorts_loading : R.string.tp_shorts_end;
             showGestureBadge(getString(hint), true);
             return true;
         }
         launchShortClip(url);
-        loadNextFeedIfNeeded(false);
         showGestureBadge(getString(R.string.tp_shorts_position, shortsViewer.index() + 1, shortsViewer.size()), true);
         return true;
-    }
-
-    private void closeShortsViewer() {
-        shortsViewer.clear();
-        pendingShortUrl = null;
-        if (service != null && service.isShortClipMode()) service.stopLocalPlayback();
-        setFullscreen(false);
-        refreshUi();
     }
 
     private void playUrl(@NonNull String url) {
@@ -3447,21 +3485,31 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void setFullscreen(boolean enable) {
-        if (!enable && shortsViewer.isActive()) {
-            closeShortsViewer();
-            return;
-        }
         if (enable) {
-            boolean verticalVideo = shortsViewer.isActive() || resolveCurrentVideoAspectRatio() < 0.95f;
-            portraitFullscreen = verticalVideo;
-            setRequestedOrientation(verticalVideo
+            boolean shortMode = activateShortsMode();
+            portraitFullscreen = shortMode || resolveCurrentVideoAspectRatio() < 0.95f;
+            programmaticLandscapeExit = false;
+            // Apply our UI before requesting rotation so callbacks see the new mode.
+            applyFullscreenUi(true);
+            setRequestedOrientation(portraitFullscreen
                     ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                     : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            if (shortMode) {
+                showGestureBadge(getString(R.string.tp_shorts_swipe_hint), true);
+            }
         } else {
-            portraitFullscreen = false;
+            boolean wasShort = shortsViewer.isActive();
+            shortsViewer.clear();
+            nextShortRequested = false;
+            pendingShortUrl = null;
+            if (service != null) service.setShortClipMode(false);
+            if (wasShort) hideGestureBadgeNow();
+            programmaticLandscapeExit = getResources().getConfiguration().orientation
+                    == Configuration.ORIENTATION_LANDSCAPE;
+            applyFullscreenUi(false);
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            refreshUi();
         }
-        applyFullscreenUi(enable);
     }
 
     private void applyFullscreenUi(boolean enable) {
@@ -3602,6 +3650,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 && !isConnectedToCarReceiver() && !service.isPlayingOffline() ? View.VISIBLE : View.INVISIBLE);
         boolean show = player != null && item != null && !isInPictureInPictureMode()
                 && !service.isFloatingMiniPlayerActive();
+        View fullTitle = mobileControls.findViewById(R.id.tp_fullscreen_title);
+        fullTitle.setVisibility(fullscreen ? View.VISIBLE : View.INVISIBLE);
+        if (show && fullscreen && shortsViewer.isActive() && !service.isLoading()
+                && player.getPlaybackState() == Player.STATE_READY) {
+            service.prepareNextShort(shortsViewer.peekNext());
+            loadNextFeedIfNeeded(false);
+        }
         mobileControls.setVisibility(show && (!fullscreen || !fullscreenControlsHidden)
                 ? View.VISIBLE : View.GONE);
         mobileControls.findViewById(R.id.tp_player_fullscreen)
@@ -3669,6 +3724,14 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         if (shortsViewer.isActive() && pendingShortUrl == null && !service.isShortClipMode()) {
             shortsViewer.clear();
+            nextShortRequested = false;
+            if (fullscreen) {
+                setFullscreen(false);
+                return;
+            }
+        } else if (!fullscreen && service.isShortClipMode()) {
+            // Activity recreated while the service was still playing.
+            service.setShortClipMode(false);
         }
         ExtractedVideo video = service.getCurrentVideo();
         boolean isLoading = service.isLoading();
@@ -3737,6 +3800,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 }
             }
             videoTitle.setText(displayTitle);
+            ((TextView) mobileControls.findViewById(R.id.tp_fullscreen_title)).setText(displayTitle);
             videoUploader.setText(video.item.uploader);
             videoStats.setText(formatVideoStats(video));
             videoStats.setVisibility(View.VISIBLE);
@@ -4163,19 +4227,22 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void loadNextFeedIfNeeded(boolean fromScroll) {
-        if (!isHomeFeedTab() || isFinishing() || isDestroyed() || !oAuthStore.isSignedIn()
+        if ((!isHomeFeedTab() && !shortsViewer.isActive())
+                || isFinishing() || isDestroyed() || !oAuthStore.isSignedIn()
                 || homeFeedLoading || moreFeedLoading || (!fromScroll && moreFeedFailed)
                 || (!fromScroll && emptyFeedPages >= 3) || homeCursor == null
                 || homeCursor.nextToken == null) return;
         if (!(videoList.getLayoutManager() instanceof LinearLayoutManager manager)) return;
-        int count = selectedTab == TAB_SHORTS ? shortVideos.size() : homeVideos.size();
-        int lastVisible = selectedTab == TAB_SHORTS && shortsViewer.isActive()
-                ? shortsViewer.index() : manager.findLastVisibleItemPosition();
-        if (count > 0 && lastVisible < Math.max(0, count - 7)) return;
+        final boolean inShorts = shortsViewer.isActive();
+        final int requestedTab = inShorts ? TAB_SHORTS : selectedTab;
+        int count = requestedTab == TAB_SHORTS ? shortVideos.size() : homeVideos.size();
+        int lastVisible = manager.findLastVisibleItemPosition();
+        // A swipe at the tail must paginate even if this sequence began outside the Home feed.
+        if (inShorts ? !fromScroll && shortsViewer.index() < shortsViewer.size() - 4
+                : count > 0 && lastVisible < Math.max(0, count - 7)) return;
 
         final YouTubeAccountApi.HomeResult cursor = homeCursor;
         final int generation = homeFeedGeneration;
-        final int requestedTab = selectedTab;
         moreFeedLoading = true;
         moreFeedFailed = false;
         YouTubeAccountApi.fetchMoreHome(oAuthStore, cursor, new YouTubeAccountApi.Callback<>() {
@@ -4197,9 +4264,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 android.util.Log.i("TubePocketFeed", "Appended feed page: videos=" + homeVideos.size()
                         + " shorts=" + shortVideos.size() + " more="
                         + (homeCursor != null && homeCursor.nextToken != null));
+                onShortFeedPageAvailable();
                 if (isHomeFeedTab()) {
                     refreshList();
-                    if (selectedTab == requestedTab && currentCount == previousCount) {
+                    if (!shortsViewer.isActive() && selectedTab == requestedTab && currentCount == previousCount) {
                         videoList.post(() -> loadNextFeedIfNeeded(false));
                     }
                 }
@@ -4208,6 +4276,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 if (generation != homeFeedGeneration || isDestroyed()) return;
                 moreFeedLoading = false;
                 moreFeedFailed = true;
+                if (nextShortRequested) {
+                    nextShortRequested = false;
+                    showGestureBadge(getString(R.string.tp_shorts_retry), true);
+                }
                 android.util.Log.w("TubePocketFeed", "Could not load the next feed page");
                 if (isHomeFeedTab()) {
                     refreshList();
@@ -4259,6 +4331,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 shortVideos.clear();
                 homeVideos.addAll(result.videos);
                 shortVideos.addAll(result.shorts);
+                onShortFeedPageAvailable();
                 android.util.Log.i("TubePocketFeed", "Loaded first feed page: videos=" + homeVideos.size()
                         + " shorts=" + shortVideos.size() + " more=" + (result.nextToken != null));
                 TabLayout.Tab homeTab = tabs.getTabAt(TAB_HOME);
@@ -4275,6 +4348,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             public void onError(@NonNull Throwable error) {
                 if (generation != homeFeedGeneration || isDestroyed()) return;
                 homeFeedLoading = false;
+                if (nextShortRequested) {
+                    nextShortRequested = false;
+                    showGestureBadge(getString(R.string.tp_shorts_retry), true);
+                }
                 if (isHomeFeedTab()) {
                     refreshList();
                     Toast.makeText(MainActivity.this,
@@ -4741,11 +4818,15 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private static final class DownloadChoice {
         final String label;
+        final String key;
         final String url;
+        @Nullable final String audioUrl;
         final boolean audio;
-        DownloadChoice(String label, String url, boolean audio) {
+        DownloadChoice(String label, String key, String url, @Nullable String audioUrl, boolean audio) {
             this.label = label;
+            this.key = key;
             this.url = url;
+            this.audioUrl = audioUrl;
             this.audio = audio;
         }
     }
@@ -4776,11 +4857,15 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         ArrayList<DownloadChoice> choices = new ArrayList<>();
         if (video == null) return choices;
         for (ExtractedVideo.QualityOption quality : video.getOfflineVideoChoices()) {
-            if (OfflineStore.supportsUrl(quality.videoUrl))
-                choices.add(new DownloadChoice(getString(R.string.tp_phone_video_format, quality.label), quality.videoUrl, false));
+            if (OfflineStore.supportsUrl(quality.videoUrl)
+                    && (quality.audioUrl == null || OfflineStore.supportsUrl(quality.audioUrl))) {
+                choices.add(new DownloadChoice(getString(R.string.tp_phone_video_format, quality.label),
+                        quality.label + " video", quality.videoUrl, quality.audioUrl, false));
+            }
         }
         if (OfflineStore.supportsUrl(video.bestAudioUrl)) {
-            choices.add(new DownloadChoice(getString(R.string.tp_audio_only), video.bestAudioUrl, true));
+            choices.add(new DownloadChoice(getString(R.string.tp_audio_only),
+                    "Audio only", video.bestAudioUrl, null, true));
         }
         return choices;
     }
@@ -4810,7 +4895,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                                     return;
                                 }
                                 boolean accepted = OfflineQueueService.enqueue(this, video.item,
-                                        choice.url, choice.label, choice.audio);
+                                        choice.url, choice.audioUrl, choice.key, choice.audio);
                                 Toast.makeText(this, accepted
                                         ? R.string.tp_phone_added_download
                                         : R.string.tp_phone_already_download,
@@ -4997,56 +5082,47 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         menu.show();
     }
 
-    private void showPlayingTitleMenu() {
+    private void showPlayingTitleMenu(@NonNull View anchor) {
         if (service == null) return;
         ExtractedVideo video = service.getCurrentVideo();
-        String videoUrl = video != null ? video.item.url : service.getPendingUrl();
-        String videoId = (video != null && video.videoId != null && !video.videoId.isEmpty())
-                ? video.videoId
-                : (videoUrl != null ? YouTubeRepository.extractVideoId(null, videoUrl) : null);
-        if (videoId == null && videoUrl == null) return;
-
-        PopupMenu menu = new PopupMenu(this, videoTitle);
-        if (videoId != null) {
-            menu.getMenu().add(0, 1, 0, "Copy Video ID (" + videoId + ")");
-        }
-        if (videoUrl != null) {
-            menu.getMenu().add(0, 2, 1, "Copy Video URL");
-        }
+        String url = video != null ? video.item.url : service.getPendingUrl();
+        if (url == null) return;
+        String id = video != null && video.videoId != null
+                ? video.videoId : VideoItem.extractVideoId(url);
+        PopupMenu menu = new PopupMenu(this, anchor);
+        addCopyActions(menu, id, url);
         if (video != null) {
-            menu.getMenu().add(0, 3, 2, "Add to Playlist…");
-        }
-        if (videoUrl != null) {
-            menu.getMenu().add(0, 4, 3, "Refresh Video");
-        }
-        if (video != null && isDownloadReady(video) && !service.isPlayingOffline()) {
-            menu.getMenu().add(0, 5, 4, R.string.tp_download_for_offline);
-        }
-        menu.setOnMenuItemClickListener(item -> {
-            int id = item.getItemId();
-            if (id == 5 && isDownloadReady(video)) {
-                showDownloadChoices(video);
-                return true;
-            }
-            if (id == 1 && videoId != null) {
-                copyVideoId(videoId);
-                return true;
-            }
-            if (id == 2 && videoUrl != null) {
-                copyVideoUrl(videoUrl);
-                return true;
-            }
-            if (id == 3 && video != null) {
+            menu.getMenu().add(R.string.tp_add_to_playlist).setOnMenuItemClickListener(item -> {
                 showAddToPlaylistDialog(video.item);
                 return true;
+            });
+            if (isDownloadReady(video)) {
+                menu.getMenu().add(R.string.tp_download_for_offline).setOnMenuItemClickListener(item -> {
+                    showDownloadChoices(video);
+                    return true;
+                });
             }
-            if (id == 4) {
-                reloadCurrentVideo();
-                return true;
-            }
-            return false;
+        }
+        menu.getMenu().add(R.string.tp_refresh_video).setOnMenuItemClickListener(item -> {
+            reloadCurrentVideo();
+            return true;
         });
         menu.show();
+    }
+
+    private void addCopyActions(@NonNull PopupMenu menu, @Nullable String id, @NonNull String url) {
+        if (id == null || !id.matches("[A-Za-z0-9_-]{11}")) return;
+        String link = url.contains("/shorts/") ? "https://www.youtube.com/shorts/" + id
+                : url.contains("/live/") ? "https://www.youtube.com/live/" + id
+                : "https://www.youtube.com/watch?v=" + id;
+        menu.getMenu().add(R.string.tp_copy_video_link).setOnMenuItemClickListener(item -> {
+            copyVideoUrl(link);
+            return true;
+        });
+        menu.getMenu().add(R.string.tp_copy_video_id).setOnMenuItemClickListener(item -> {
+            copyVideoId(id);
+            return true;
+        });
     }
 
     private void copyVideoId(@NonNull String videoId) {
@@ -5054,7 +5130,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("YouTube Video ID", videoId));
         }
-        Toast.makeText(this, "Copied video ID: " + videoId, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, R.string.tp_copied_video_id, Toast.LENGTH_SHORT).show();
     }
 
     private void copyVideoUrl(@NonNull String videoUrl) {
@@ -5063,7 +5139,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("YouTube Video URL", videoUrl));
         }
-        Toast.makeText(this, "Copied video URL", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, R.string.tp_copied_video_link, Toast.LENGTH_SHORT).show();
     }
 
     private void confirmClearQueue() {

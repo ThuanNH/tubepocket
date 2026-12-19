@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tp_copy_video_link">Sao chép liên kết video</string>
+    <string name="tp_copy_video_id">Sao chép mã video</string>
+    <string name="tp_copied_video_link">Đã sao chép liên kết video</string>
+    <string name="tp_copied_video_id">Đã sao chép mã video</string>
+    <string name="tp_refresh_video">Tải lại video</string>
+    <string name="tp_shorts_retry">Không tải thêm được Shorts. Vuốt lên để thử lại.</string>
+</resources>

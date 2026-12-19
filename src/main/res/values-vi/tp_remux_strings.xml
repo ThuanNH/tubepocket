@@ -1,0 +1,4 @@
+<resources>
+    <string name="tp_remux_incompatible">Không thể ghép video và âm thanh tương thích.</string>
+    <string name="tp_remux_protected">Không thể tải xuống các luồng được bảo vệ.</string>
+</resources>
