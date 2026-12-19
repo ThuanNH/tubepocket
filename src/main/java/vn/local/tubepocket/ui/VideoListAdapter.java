@@ -1,13 +1,19 @@
 package vn.local.tubepocket.ui;
 
+import android.graphics.Rect;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleEventObserver;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.ViewTreeLifecycleOwner;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
@@ -15,11 +21,13 @@ import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 
 import vn.local.tubepocket.R;
 import vn.local.tubepocket.data.VideoItem;
 import vn.local.tubepocket.extractor.ExtractedVideo;
 import vn.local.tubepocket.extractor.YouTubeRepository;
+import vn.local.tubepocket.extractor.ListMetadataWork;
 
 public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapter.Holder> {
     public interface Listener {
@@ -36,6 +44,40 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
     private final Listener listener;
     private String actionLabel = "+ Queue";
     @Nullable private String titleTranslateLangCode;
+    private static final long ROW_SETTLE_MS = 350L;
+    private final HashSet<Holder> attachedRows = new HashSet<>();
+    private final Rect visibleArea = new Rect();
+    @Nullable private RecyclerView recycler;
+    @Nullable private LifecycleOwner lifecycleOwner;
+    @Nullable private ViewTreeObserver treeObserver;
+    private boolean metadataAvailable;
+    private final LifecycleEventObserver lifecycleObserver = (source, event) -> updateMetadataAvailability();
+    private final ViewTreeObserver.OnGlobalLayoutListener layoutObserver = this::updateMetadataAvailability;
+    private final RecyclerView.OnScrollListener scrollObserver = new RecyclerView.OnScrollListener() {
+        @Override public void onScrollStateChanged(@NonNull RecyclerView view, int newState) {
+            updateMetadataAvailability();
+        }
+
+        @Override public void onScrolled(@NonNull RecyclerView view, int dx, int dy) {
+            if (metadataAvailable && view.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
+                for (Holder row : attachedRows) {
+                    if (!isVisible(row)) cancelVisibleMetadata(row);
+                    else if (row.metadataPending == null && row.metadataAttempt == null)
+                        scheduleVisibleMetadata(row);
+                }
+            }
+        }
+    };
+    private final View.OnAttachStateChangeListener attachmentObserver =
+            new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View v) { observeWindow(); }
+
+        @Override public void onViewDetachedFromWindow(View v) {
+            stopObservingWindow();
+            metadataAvailable = false;
+            cancelAllVisibleMetadata();
+        }
+    };
 
     public VideoListAdapter(@NonNull Listener listener) {
         this.listener = listener;
@@ -52,6 +94,7 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
             notifyItemRangeInserted(oldCount, newItems.size() - oldCount);
             return;
         }
+        cancelAllVisibleMetadata();
         this.items.clear();
         this.items.addAll(newItems);
         this.actionLabel = actionLabel;
@@ -72,26 +115,12 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
             return;
         }
         this.titleTranslateLangCode = normalized;
+        for (Holder row : attachedRows) scheduleVisibleMetadata(row);
         if (!items.isEmpty()) {
             notifyItemRangeChanged(0, items.size(), PAYLOAD_TITLE);
         }
     }
 
-    private void notifyTitleUpdated(@NonNull String originalTitle) {
-        for (int i = 0; i < items.size(); i++) {
-            if (originalTitle.equals(items.get(i).title)) {
-                notifyItemChanged(i, PAYLOAD_TITLE);
-            }
-        }
-    }
-
-    private void notifyVideoIdUpdated(@NonNull String videoId) {
-        for (int i = 0; i < items.size(); i++) {
-            if (videoId.equals(items.get(i).extractVideoId())) {
-                notifyItemChanged(i, PAYLOAD_STATS);
-            }
-        }
-    }
 
     @NonNull
     @Override
@@ -119,6 +148,7 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
 
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
+        cancelVisibleMetadata(holder);
         VideoItem item = items.get(position);
         bindTitle(holder, item);
         holder.uploader.setText(item.uploader);
@@ -141,24 +171,13 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
             return true;
         });
         holder.action.setOnClickListener(v -> listener.onActionClick(item));
-        if (holder.itemView.isAttachedToWindow()) scheduleVisibleVotes(holder);
+        if (holder.itemView.isAttachedToWindow()) scheduleVisibleMetadata(holder);
     }
 
     private void bindTitle(@NonNull Holder holder, @NonNull VideoItem item) {
-        if (titleTranslateLangCode == null) {
-            holder.title.setText(item.title);
-            return;
-        }
-        String translated = YouTubeRepository.getCachedTitleTranslation(
-                item.title, titleTranslateLangCode);
-        if (translated != null) {
-            holder.title.setText(translated);
-        } else {
-            holder.title.setText(item.title);
-            final String targetLang = titleTranslateLangCode;
-            YouTubeRepository.fetchTitleTranslation(
-                    item.title, targetLang, () -> notifyTitleUpdated(item.title));
-        }
+        String translated = YouTubeRepository.getCachedTitleTranslation(item.title, titleTranslateLangCode);
+        String display = translated != null ? translated : item.title;
+        if (!android.text.TextUtils.equals(holder.title.getText(), display)) holder.title.setText(display);
     }
 
     private void bindStats(@NonNull Holder holder, @NonNull VideoItem item) {
@@ -181,46 +200,140 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
     }
 
     @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView view) {
+        super.onAttachedToRecyclerView(view);
+        recycler = view;
+        view.addOnScrollListener(scrollObserver);
+        view.addOnAttachStateChangeListener(attachmentObserver);
+        if (view.isAttachedToWindow()) observeWindow();
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView view) {
+        view.removeOnScrollListener(scrollObserver);
+        view.removeOnAttachStateChangeListener(attachmentObserver);
+        stopObservingWindow();
+        metadataAvailable = false;
+        cancelAllVisibleMetadata();
+        attachedRows.clear();
+        recycler = null;
+        super.onDetachedFromRecyclerView(view);
+    }
+
+    private void observeWindow() {
+        RecyclerView view = recycler;
+        if (view == null) return;
+        stopObservingWindow();
+        treeObserver = view.getViewTreeObserver();
+        treeObserver.addOnGlobalLayoutListener(layoutObserver);
+        lifecycleOwner = ViewTreeLifecycleOwner.get(view);
+        if (lifecycleOwner != null) lifecycleOwner.getLifecycle().addObserver(lifecycleObserver);
+        updateMetadataAvailability();
+    }
+
+    private void stopObservingWindow() {
+        if (treeObserver != null && treeObserver.isAlive())
+            treeObserver.removeOnGlobalLayoutListener(layoutObserver);
+        treeObserver = null;
+        if (lifecycleOwner != null) lifecycleOwner.getLifecycle().removeObserver(lifecycleObserver);
+        lifecycleOwner = null;
+    }
+
+    private void updateMetadataAvailability() {
+        RecyclerView view = recycler;
+        boolean available = view != null && view.isAttachedToWindow() && view.isShown()
+                && view.getWindowVisibility() == View.VISIBLE
+                && view.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
+                && (lifecycleOwner == null
+                    || lifecycleOwner.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED));
+        if (available == metadataAvailable) return;
+        metadataAvailable = available;
+        if (!available) cancelAllVisibleMetadata();
+        else for (Holder row : attachedRows) scheduleVisibleMetadata(row);
+    }
+
+    @Override
     public void onViewAttachedToWindow(@NonNull Holder holder) {
         super.onViewAttachedToWindow(holder);
-        scheduleVisibleVotes(holder);
+        attachedRows.add(holder);
+        scheduleVisibleMetadata(holder);
     }
 
     @Override
     public void onViewDetachedFromWindow(@NonNull Holder holder) {
-        cancelVisibleVotes(holder);
+        attachedRows.remove(holder);
+        cancelVisibleMetadata(holder);
         super.onViewDetachedFromWindow(holder);
     }
 
     @Override
     public void onViewRecycled(@NonNull Holder holder) {
-        cancelVisibleVotes(holder);
+        attachedRows.remove(holder);
+        cancelVisibleMetadata(holder);
         super.onViewRecycled(holder);
     }
 
-    private void cancelVisibleVotes(@NonNull Holder holder) {
-        if (holder.pendingVotes != null) {
-            holder.itemView.removeCallbacks(holder.pendingVotes);
-            holder.pendingVotes = null;
-        }
+    private void cancelAllVisibleMetadata() {
+        for (Holder row : attachedRows) cancelVisibleMetadata(row);
     }
 
-    private void scheduleVisibleVotes(@NonNull Holder holder) {
-        cancelVisibleVotes(holder);
-        holder.pendingVotes = () -> {
-            holder.pendingVotes = null;
-            if (!holder.itemView.isAttachedToWindow() || !holder.itemView.isShown()
-                    || holder.itemView.getWindowVisibility() != View.VISIBLE) return;
+    private void cancelVisibleMetadata(@NonNull Holder holder) {
+        if (holder.metadataPending != null) holder.itemView.removeCallbacks(holder.metadataPending);
+        holder.metadataPending = null;
+        holder.metadataAttempt = null;
+        if (holder.titleWork != null) holder.titleWork.cancel();
+        if (holder.voteWork != null) holder.voteWork.cancel();
+        holder.titleWork = null;
+        holder.voteWork = null;
+    }
+
+    private boolean isVisible(@NonNull Holder holder) {
+        View row = holder.itemView;
+        return row.isAttachedToWindow() && row.isShown() && row.getWindowVisibility() == View.VISIBLE
+                && row.getWidth() > 0 && row.getHeight() > 0 && row.getGlobalVisibleRect(visibleArea)
+                && visibleArea.height() * 4 >= row.getHeight()
+                && visibleArea.width() * 4 >= row.getWidth();
+    }
+
+    private boolean isCurrent(@NonNull Holder holder, @NonNull VideoItem item, Object attempt) {
+        int position = holder.getBindingAdapterPosition();
+        return metadataAvailable && holder.metadataAttempt == attempt && attachedRows.contains(holder)
+                && isVisible(holder) && position >= 0 && position < items.size() && items.get(position) == item;
+    }
+
+    private void scheduleVisibleMetadata(@NonNull Holder holder) {
+        cancelVisibleMetadata(holder);
+        if (!metadataAvailable || !attachedRows.contains(holder)) return;
+        holder.metadataPending = () -> {
+            holder.metadataPending = null;
             int position = holder.getBindingAdapterPosition();
-            if (position == RecyclerView.NO_POSITION || position >= items.size()) return;
-            String id = items.get(position).extractVideoId();
-            if (id == null) return;
+            if (position < 0 || position >= items.size()) return;
+            VideoItem item = items.get(position);
+            Object attempt = new Object();
+            holder.metadataAttempt = attempt;
+            if (!isCurrent(holder, item, attempt)) {
+                holder.metadataAttempt = null;
+                return;
+            }
+            String lang = titleTranslateLangCode;
+            // A previously cancelled row may have been populated by another visible row/current video.
+            bindTitle(holder, item);
+            if (lang != null && YouTubeRepository.getCachedTitleTranslation(item.title, lang) == null) {
+                holder.titleWork = YouTubeRepository.fetchListTitleTranslation(item.title, lang, () -> {
+                    if (isCurrent(holder, item, attempt) && lang.equals(titleTranslateLangCode))
+                        bindTitle(holder, item);
+                });
+            }
+            String id = item.extractVideoId();
             YouTubeRepository.VideoStats cached = YouTubeRepository.getCachedStats(id);
-            if (cached == null || !cached.dislikesChecked) {
-                YouTubeRepository.fetchVotesForList(id, () -> notifyVideoIdUpdated(id));
+            bindStats(holder, item);
+            if (id != null && (cached == null || !cached.dislikesChecked)) {
+                holder.voteWork = YouTubeRepository.fetchVotesForList(id, () -> {
+                    if (isCurrent(holder, item, attempt)) bindStats(holder, item);
+                });
             }
         };
-        holder.itemView.postDelayed(holder.pendingVotes, 240L);
+        holder.itemView.postDelayed(holder.metadataPending, ROW_SETTLE_MS);
     }
 
     @NonNull
@@ -230,7 +343,10 @@ public final class VideoListAdapter extends RecyclerView.Adapter<VideoListAdapte
     }
 
     static final class Holder extends RecyclerView.ViewHolder {
-        @Nullable Runnable pendingVotes;
+        @Nullable Runnable metadataPending;
+        @Nullable Object metadataAttempt;
+        @Nullable ListMetadataWork.Ticket titleWork;
+        @Nullable ListMetadataWork.Ticket voteWork;
         final ImageView thumbnail;
         final TextView duration;
         final TextView title;

@@ -14,6 +14,10 @@ final class VoteWork {
         return worker("tp-ryd-list", LIST_QUEUE_CAPACITY, new ThreadPoolExecutor.AbortPolicy());
     }
 
+    static ThreadPoolExecutor listTranslations() {
+        return worker("tp-title-list", LIST_QUEUE_CAPACITY, new ThreadPoolExecutor.AbortPolicy());
+    }
+
     static ThreadPoolExecutor currentVideo() {
         // Keep only the newest pending video if the viewer switches rapidly.
         return worker("tp-ryd-player", 1, new ThreadPoolExecutor.DiscardOldestPolicy());

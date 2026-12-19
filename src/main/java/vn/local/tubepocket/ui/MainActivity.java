@@ -635,7 +635,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             mainPlayerView.setKeepScreenOn(false);
         }
         activeCookieInput = null;
-        YouTubeRepository.clearPendingListVotes();
         try {
             unregisterReceiver(pipActionReceiver);
         } catch (IllegalArgumentException ignored) {
@@ -2132,7 +2131,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 ? langCode.trim() : null;
         this.titleTranslateLangCode = normalized;
         if (normalized == null) {
-            YouTubeRepository.clearPendingTitleTranslations();
         }
         adapter.setTitleTranslationLang(normalized);
         refreshTitleTranslateButton();
@@ -2307,30 +2305,46 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             @Override
             public void onSuccess(@NonNull CarRemoteClient.StatusInfo info) {
                 remotePollInFlight = false;
-                applyRemoteStatus(info);
-                if (isActivityResumed && isConnectedToCarReceiver()) {
-                    uiHandler.removeCallbacks(remotePollRunnable);
-                    uiHandler.postDelayed(remotePollRunnable, 3000L);
+                if (!isCurrentRemoteReceiver(hp)) {
+                    if (remoteSyncScheduled) uiHandler.post(remotePollRunnable);
+                    return;
                 }
+                applyRemoteStatus(info);
             }
 
             @Override
             public void onError(@NonNull String message) {
                 remotePollInFlight = false;
-                if (remoteStateBadge != null && isConnectedToCarReceiver()) {
+                if (!isCurrentRemoteReceiver(hp)) {
+                    if (remoteSyncScheduled) uiHandler.post(remotePollRunnable);
+                    return;
+                }
+                if (remoteStateBadge != null) {
                     remoteStateBadge.setText("Offline");
                     remoteStateBadge.setTextColor(0xFFFF5252);
                 }
-                if (isActivityResumed && isConnectedToCarReceiver()) {
-                    uiHandler.removeCallbacks(remotePollRunnable);
-                    uiHandler.postDelayed(remotePollRunnable, 8000L);
-                }
+                scheduleRemoteStatusPoll(RemotePollPolicy.RETRY_MS);
             }
         });
     }
 
+    private boolean isCurrentRemoteReceiver(@NonNull CarRemoteClient.HostPort requested) {
+        CarRemoteClient.HostPort current = getSavedCarHostPort();
+        return current != null && current.port == requested.port && current.host.equals(requested.host)
+                && isConnectedToCarReceiver();
+    }
+
+    private void scheduleRemoteStatusPoll(long delayMs) {
+        if (!remoteSyncScheduled || !isActivityResumed || !isConnectedToCarReceiver()) return;
+        uiHandler.removeCallbacks(remotePollRunnable);
+        uiHandler.postDelayed(remotePollRunnable, delayMs);
+    }
+
     private void applyRemoteStatus(@NonNull CarRemoteClient.StatusInfo info) {
         lastRemoteStatus = info;
+        // Command replies refresh UI immediately; the slower idle interval is only for polling.
+        scheduleRemoteStatusPoll(RemotePollPolicy.statusDelay(info.isPlaying,
+                info.isLoading || info.playbackState == Player.STATE_BUFFERING));
         if (remoteDeviceLabel != null) {
             remoteDeviceLabel.setText("Casting to " + info.device);
         }

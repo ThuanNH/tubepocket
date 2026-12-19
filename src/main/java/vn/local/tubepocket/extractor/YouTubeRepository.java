@@ -140,10 +140,9 @@ public final class YouTubeRepository {
         executor.allowCoreThreadTimeOut(true);
         return executor;
     }
-    private static final ThreadPoolExecutor RYD_LIST_EXECUTOR = VoteWork.list();
     private static final ThreadPoolExecutor RYD_PLAYER_EXECUTOR = VoteWork.currentVideo();
     private static final ThreadPoolExecutor TITLE_TRANS_EXECUTOR =
-            newSingleDaemonExecutor("tp-title-trans");
+            newSingleDaemonExecutor("tp-title-player");
 
     private static ThreadPoolExecutor newSingleDaemonExecutor(@NonNull String threadName) {
         ThreadPoolExecutor exec = new ThreadPoolExecutor(
@@ -162,6 +161,22 @@ public final class YouTubeRepository {
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ListMetadataWork LIST_VOTES =
+            new ListMetadataWork(VoteWork.list(), callback -> MAIN.post(callback));
+    private static final ListMetadataWork LIST_TITLES =
+            new ListMetadataWork(VoteWork.listTranslations(), callback -> MAIN.post(callback));
+    private static final long LIST_RETRY_COOLDOWN_MS = 45_000L;
+    private static final android.util.LruCache<String, Long> LIST_TITLE_RETRY = new android.util.LruCache<>(128);
+    private static final android.util.LruCache<String, Long> LIST_VOTE_RETRY = new android.util.LruCache<>(128);
+
+    private static boolean canRetryListMetadata(android.util.LruCache<String, Long> retries, String key) {
+        Long retryAt = retries.get(key);
+        return retryAt == null || android.os.SystemClock.elapsedRealtime() >= retryAt;
+    }
+
+    private static void deferListRetry(android.util.LruCache<String, Long> retries, String key) {
+        retries.put(key, android.os.SystemClock.elapsedRealtime() + LIST_RETRY_COOLDOWN_MS);
+    }
     private static final DateTimeFormatter DATE_TIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US);
     private static final DateTimeFormatter DATE_ONLY_FMT =
@@ -175,7 +190,6 @@ public final class YouTubeRepository {
                     return size() > 300;
                 }
             };
-    private static final Set<String> IN_FLIGHT_VOTES = new HashSet<>();
     private static final Map<String, String> TITLE_TRANS_CACHE =
             new LinkedHashMap<>(64, 0.75f, true) {
                 @Override
@@ -537,23 +551,6 @@ public final class YouTubeRepository {
         }
     }
 
-    public static void clearPendingListVotes() {
-        synchronized (STATS_CACHE) {
-            List<Runnable> dropped = new ArrayList<>();
-            RYD_LIST_EXECUTOR.getQueue().drainTo(dropped);
-            for (Runnable task : dropped) {
-                if (task instanceof ListVoteRequest request) IN_FLIGHT_VOTES.remove(request.videoId);
-            }
-        }
-        clearPendingTitleTranslations();
-    }
-
-    public static void clearPendingTitleTranslations() {
-        TITLE_TRANS_EXECUTOR.getQueue().clear();
-        synchronized (TITLE_TRANS_CACHE) {
-            IN_FLIGHT_TITLES.clear();
-        }
-    }
 
     @Nullable
     public static String getCachedTitleTranslation(
@@ -577,53 +574,76 @@ public final class YouTubeRepository {
         if (originalTitle.trim().isEmpty() || lang.isEmpty()) return;
         String key = lang + "|" + originalTitle;
         synchronized (TITLE_TRANS_CACHE) {
-            if (TITLE_TRANS_CACHE.containsKey(key) || IN_FLIGHT_TITLES.contains(key)) {
-                return;
-            }
-            IN_FLIGHT_TITLES.add(key);
+            if (TITLE_TRANS_CACHE.containsKey(key) || !IN_FLIGHT_TITLES.add(key)) return;
         }
         TITLE_TRANS_EXECUTOR.execute(() -> {
             String result = null;
             try {
-                String url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="
-                        + Uri.encode(lang) + "&dt=t&q=" + Uri.encode(originalTitle);
-                Request req = new Request.Builder()
-                        .url(url)
-                        .header("Accept", "application/json")
-                        .get()
-                        .build();
-                try (Response resp = RYD_CLIENT.newCall(req).execute()) {
-                    ResponseBody body = resp.body();
-                    if (resp.isSuccessful() && body != null) {
-                        JSONArray root = new JSONArray(body.string());
-                        JSONArray chunks = root.optJSONArray(0);
-                        if (chunks != null) {
-                            StringBuilder sb = new StringBuilder();
-                            for (int i = 0; i < chunks.length(); i++) {
-                                JSONArray seg = chunks.optJSONArray(i);
-                                if (seg != null) {
-                                    sb.append(seg.optString(0, ""));
-                                }
-                            }
-                            String translated = sb.toString().trim();
-                            if (!translated.isEmpty()) {
-                                result = translated;
-                            }
-                        }
-                    }
-                }
-            } catch (Throwable e) {
-                Log.w("TubePocket", "Title translation failed: " + e.getMessage());
+                result = translateTitleSync(originalTitle, lang, null);
+            } catch (Exception e) {
+                Log.d("TubePocket", "Player title translation unavailable");
             } finally {
                 synchronized (TITLE_TRANS_CACHE) {
                     IN_FLIGHT_TITLES.remove(key);
-                    TITLE_TRANS_CACHE.put(key, result != null ? result : originalTitle);
+                    if (result != null) TITLE_TRANS_CACHE.put(key, result);
+                    else TITLE_TRANS_CACHE.putIfAbsent(key, originalTitle);
                 }
-                if (result != null) {
-                    MAIN.post(onTranslated);
-                }
+                if (result != null) MAIN.post(onTranslated);
             }
         });
+    }
+
+    public static ListMetadataWork.Ticket fetchListTitleTranslation(
+            @NonNull String originalTitle, @NonNull String targetLang, @NonNull Runnable onTranslated) {
+        String lang = targetLang.trim();
+        if (originalTitle.trim().isEmpty() || lang.isEmpty()) return ListMetadataWork.NONE;
+        String key = lang + "|" + originalTitle;
+        if (!canRetryListMetadata(LIST_TITLE_RETRY, key)) return ListMetadataWork.NONE;
+        return LIST_TITLES.submit(key, scope -> {
+            if (getCachedTitleTranslation(originalTitle, lang) != null) return true;
+            String result;
+            try {
+                result = translateTitleSync(originalTitle, lang, scope);
+            } catch (Exception ignored) {
+                result = null;
+            }
+            if (!scope.isActive()) return false;
+            if (result == null) {
+                // Do not make a transient list error a negative cache for the current player.
+                deferListRetry(LIST_TITLE_RETRY, key);
+                return false;
+            }
+            synchronized (TITLE_TRANS_CACHE) {
+                TITLE_TRANS_CACHE.put(key, result);
+            }
+            return true;
+        }, onTranslated);
+    }
+
+    @Nullable
+    private static String translateTitleSync(String originalTitle, String lang,
+            @Nullable ListMetadataWork.Scope scope) throws Exception {
+        String url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="
+                + Uri.encode(lang) + "&dt=t&q=" + Uri.encode(originalTitle);
+        Request request = new Request.Builder().url(url).header("Accept", "application/json").get().build();
+        okhttp3.Call call = RYD_CLIENT.newCall(request);
+        if (scope != null) {
+            scope.onCancel(call::cancel);
+            if (!scope.isActive()) return null;
+        }
+        try (Response resp = call.execute()) {
+            ResponseBody body = resp.body();
+            if (!resp.isSuccessful() || body == null) return null;
+            JSONArray chunks = new JSONArray(body.string()).optJSONArray(0);
+            if (chunks == null) return null;
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < chunks.length(); i++) {
+                JSONArray segment = chunks.optJSONArray(i);
+                if (segment != null) text.append(segment.optString(0, ""));
+            }
+            String translated = text.toString().trim();
+            return translated.isEmpty() ? null : translated;
+        }
     }
 
     public static void fetchVotes(@NonNull String videoId, @NonNull Callback<long[]> callback) {
@@ -655,67 +675,50 @@ public final class YouTubeRepository {
         });
     }
 
-    public static void fetchVotesForList(@NonNull String videoId, @NonNull Runnable onUpdated) {
-        if (videoId.isEmpty() || System.currentTimeMillis() < rydCooldownUntilMs) return;
-        synchronized (STATS_CACHE) {
-            VideoStats existing = STATS_CACHE.get(videoId);
-            if ((existing != null && existing.dislikesChecked) || !IN_FLIGHT_VOTES.add(videoId)) return;
+    public static ListMetadataWork.Ticket fetchVotesForList(
+            @NonNull String videoId, @NonNull Runnable onUpdated) {
+        if (videoId.isEmpty() || System.currentTimeMillis() < rydCooldownUntilMs) return ListMetadataWork.NONE;
+        if (!canRetryListMetadata(LIST_VOTE_RETRY, videoId)) return ListMetadataWork.NONE;
+        return LIST_VOTES.submit(videoId, scope -> {
+            if (System.currentTimeMillis() < rydCooldownUntilMs) return false;
+            VideoStats current = getCachedStats(videoId);
+            if (current != null && current.dislikesChecked) return true;
             try {
-                RYD_LIST_EXECUTOR.execute(new ListVoteRequest(videoId, onUpdated));
-            } catch (java.util.concurrent.RejectedExecutionException busy) {
-                IN_FLIGHT_VOTES.remove(videoId);
-            }
-        }
-    }
-
-    private static final class ListVoteRequest implements Runnable {
-        final String videoId;
-        final Runnable onUpdated;
-
-        ListVoteRequest(String videoId, Runnable onUpdated) {
-            this.videoId = videoId;
-            this.onUpdated = onUpdated;
-        }
-
-        @Override public void run() {
-            boolean refresh = false;
-            try {
-                if (System.currentTimeMillis() < rydCooldownUntilMs) return;
-                VideoStats existing = getCachedStats(videoId);
-                if (existing != null && existing.dislikesChecked) {
-                    refresh = true;
-                    return;
-                }
-                long[] result = fetchRydVotesSync(videoId);
+                long[] result = fetchRydVotesSync(videoId, scope);
+                if (!scope.isActive()) return false;
                 mergeCachedVotes(videoId, result[0], result[1], true);
-                refresh = true;
+                return true;
             } catch (RydHttpException error) {
-                if (error.httpCode != 429) {
-                    mergeCachedVotes(videoId, -1L, -1L, true);
-                    refresh = true;
-                }
+                if (!scope.isActive() || error.httpCode == 429) return false;
                 Log.d("TubePocketVotes", "List count unavailable: HTTP " + error.httpCode);
             } catch (Exception error) {
-                mergeCachedVotes(videoId, -1L, -1L, true);
-                refresh = true;
+                if (!scope.isActive()) return false;
                 Log.d("TubePocketVotes", "List count unavailable");
-            } finally {
-                synchronized (STATS_CACHE) {
-                    IN_FLIGHT_VOTES.remove(videoId);
-                }
-                if (refresh) MAIN.post(onUpdated);
             }
-        }
+            deferListRetry(LIST_VOTE_RETRY, videoId);
+            return false;
+        }, onUpdated);
     }
 
     @NonNull
     private static long[] fetchRydVotesSync(@NonNull String videoId) throws Exception {
+        return fetchRydVotesSync(videoId, null);
+    }
+
+    @NonNull
+    private static long[] fetchRydVotesSync(@NonNull String videoId,
+            @Nullable ListMetadataWork.Scope scope) throws Exception {
         Request req = new Request.Builder()
                 .url("https://returnyoutubedislikeapi.com/votes?videoId=" + videoId)
                 .header("Accept", "application/json")
                 .get()
                 .build();
-        try (Response resp = RYD_CLIENT.newCall(req).execute()) {
+        okhttp3.Call call = RYD_CLIENT.newCall(req);
+        if (scope != null) {
+            scope.onCancel(call::cancel);
+            if (!scope.isActive()) throw new java.io.IOException("List vote cancelled");
+        }
+        try (Response resp = call.execute()) {
             ResponseBody body = resp.body();
             if (resp.code() == 429) {
                 rydCooldownUntilMs = System.currentTimeMillis() + 60_000L;
