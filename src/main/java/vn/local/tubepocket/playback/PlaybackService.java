@@ -11,7 +11,6 @@ import com.google.common.collect.ImmutableList;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.net.ConnectivityManager;
 import android.os.Binder;
 import android.os.IBinder;
 import android.provider.Settings;
@@ -34,7 +33,6 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
-import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.dash.DashMediaSource;
 import androidx.media3.exoplayer.dash.manifest.DashManifest;
@@ -290,6 +288,7 @@ public final class PlaybackService extends MediaSessionService {
     private int loadSerial;
     private int backgroundPausedLoadSerial = -1;
     private boolean startedForUse;
+    @Nullable private NetworkBufferMonitor bufferNetwork;
     private boolean retriedAfterError;
     @Nullable private CarReceiverServer carReceiverServer;
     @Nullable private volatile RemoteUiActionHandler remoteUiActionHandler;
@@ -355,10 +354,11 @@ public final class PlaybackService extends MediaSessionService {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build();
 
-        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build();
+        NetworkBufferMonitor network = new NetworkBufferMonitor(this, limited -> {
+            if (limited) releaseSpeculativeShortSamples();
+        });
+        bufferNetwork = network;
+        NetworkLoadControl loadControl = new NetworkLoadControl(network::isLimited);
 
         DefaultPreloadManager.Builder preloadBuilder = new DefaultPreloadManager.Builder(this,
                 index -> index > 0
@@ -591,15 +591,8 @@ public final class PlaybackService extends MediaSessionService {
 
     /** Explicit playback works on any transport; only speculative requests use this policy. */
     public boolean maySpeculateOnNetwork() {
-        ConnectivityManager network = getSystemService(ConnectivityManager.class);
-        if (network == null) return false;
-        try {
-            return network.getActiveNetwork() != null && !network.isActiveNetworkMetered()
-                    && network.getRestrictBackgroundStatus()
-                        != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED;
-        } catch (SecurityException ignored) {
-            return false;
-        }
+        NetworkBufferMonitor network = bufferNetwork;
+        return network != null && !network.isLimited();
     }
 
     public void addListener(@NonNull StateListener listener) {
@@ -1546,6 +1539,10 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        if (bufferNetwork != null) {
+            bufferNetwork.close();
+            bufferNetwork = null;
+        }
         if (shortsPreloader != null) {
             shortsPreloader.release();
             shortsPreloader = null;
