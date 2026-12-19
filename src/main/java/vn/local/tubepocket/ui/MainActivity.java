@@ -126,6 +126,7 @@ import vn.local.tubepocket.data.QueueStore;
 import vn.local.tubepocket.data.VideoItem;
 import vn.local.tubepocket.extractor.ExtractedVideo;
 import vn.local.tubepocket.extractor.YouTubeAccountApi;
+import vn.local.tubepocket.extractor.PublicShortsFeed;
 import vn.local.tubepocket.extractor.YouTubeRepository;
 import vn.local.tubepocket.playback.PlaybackService;
 import vn.local.tubepocket.playback.PlaybackDiagnostics;
@@ -322,6 +323,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private final ShortsSequence shortsViewer = new ShortsSequence();
     @Nullable private String pendingShortUrl;
     private boolean nextShortRequested;
+    @Nullable private PublicShortsFeed.Page shortFeedCursor;
+    private final java.util.HashSet<String> consumedShortPages = new java.util.HashSet<>();
+    private boolean shortFeedLoading;
+    private boolean shortFeedExhausted;
+    private boolean shortFeedNeedsRetry;
+    private int shortFeedGeneration;
+    private int emptyShortPages;
     private boolean programmaticLandscapeExit;
     @Nullable private String pendingLaunchUrl;
     @Nullable private String pendingShortcutId;
@@ -1711,22 +1719,68 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         return true;
     }
 
-    private void onShortFeedPageAvailable() {
-        if (!shortsViewer.isActive()) return;
-        shortsViewer.append(shortVideos);
-        if (nextShortRequested) {
-            if (shortsViewer.canMove(1)) {
-                nextShortRequested = false;
-                stepShorts(1);
-                return;
+    private void resetShortFeed() {
+        shortFeedGeneration++;
+        shortFeedCursor = null;
+        consumedShortPages.clear();
+        nextShortRequested = false;
+        shortFeedLoading = false;
+        shortFeedExhausted = false;
+        shortFeedNeedsRetry = false;
+        emptyShortPages = 0;
+    }
+
+    private void loadMoreShorts(boolean userRequested) {
+        if (!fullscreen || !shortsViewer.isActive() || shortFeedLoading || shortFeedExhausted
+                || isFinishing() || isDestroyed()) return;
+        if (!userRequested && (shortFeedNeedsRetry || shortsViewer.index() < shortsViewer.size() - 4)) return;
+        final PublicShortsFeed.Page requestedCursor = shortFeedCursor;
+        final String currentUrl = shortsViewer.current();
+        final String seedId = currentUrl == null ? null : VideoItem.extractVideoId(currentUrl);
+        if (seedId == null) return;
+        final int generation = shortFeedGeneration;
+        shortFeedLoading = true;
+        shortFeedNeedsRetry = false;
+        PublicShortsFeed.fetch(seedId, requestedCursor, new YouTubeAccountApi.Callback<>() {
+            @Override public void onSuccess(@NonNull PublicShortsFeed.Page page) {
+                if (generation != shortFeedGeneration || isDestroyed()) return;
+                shortFeedLoading = false;
+                shortFeedCursor = page;
+                shortFeedExhausted = page.token == null || !consumedShortPages.add(page.token);
+                int sizeBefore = shortsViewer.size();
+                shortsViewer.append(page.items);
+                int added = shortsViewer.size() - sizeBefore;
+                android.util.Log.d("TPShorts", "Shorts feed appended " + added + " clips; hasNext="
+                        + !shortFeedExhausted);
+                emptyShortPages = added == 0 ? emptyShortPages + 1 : 0;
+                if (emptyShortPages >= 3) shortFeedNeedsRetry = true;
+                if (nextShortRequested) {
+                    if (shortsViewer.canMove(1)) {
+                        stepShorts(1);
+                        return;
+                    }
+                    if (shortFeedExhausted || shortFeedNeedsRetry) {
+                        nextShortRequested = false;
+                        showGestureBadge(getString(shortFeedExhausted
+                                ? R.string.tp_shorts_end : R.string.tp_shorts_retry), true);
+                    } else {
+                        loadMoreShorts(true);
+                    }
+                }
+                updateMobileControls(getActivePlayer());
             }
-            loadNextFeedIfNeeded(true);
-            if (!moreFeedLoading && !homeFeedLoading) {
-                nextShortRequested = false;
-                showGestureBadge(getString(R.string.tp_shorts_end), true);
+
+            @Override public void onError(@NonNull Throwable error) {
+                if (generation != shortFeedGeneration || isDestroyed()) return;
+                shortFeedLoading = false;
+                shortFeedNeedsRetry = true;
+                if (nextShortRequested) {
+                    nextShortRequested = false;
+                    showGestureBadge(getString(R.string.tp_shorts_retry), true);
+                }
+                android.util.Log.w("TPShorts", "Could not extend Shorts feed");
             }
-        }
-        updateMobileControls(getActivePlayer());
+        });
     }
 
     private void launchShortClip(@NonNull String url) {
@@ -1744,8 +1798,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         nextShortRequested = false;
         if (url == null) {
             if (direction > 0) {
-                loadNextFeedIfNeeded(true);
-                nextShortRequested = moreFeedLoading || homeFeedLoading;
+                if (shortFeedNeedsRetry) emptyShortPages = 0;
+                loadMoreShorts(true);
+                nextShortRequested = shortFeedLoading;
             }
             int hint = direction < 0 ? R.string.tp_shorts_start
                     : nextShortRequested ? R.string.tp_shorts_loading : R.string.tp_shorts_end;
@@ -3500,7 +3555,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         } else {
             boolean wasShort = shortsViewer.isActive();
             shortsViewer.clear();
-            nextShortRequested = false;
+            resetShortFeed();
             pendingShortUrl = null;
             if (service != null) service.setShortClipMode(false);
             if (wasShort) hideGestureBadgeNow();
@@ -3655,7 +3710,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (show && fullscreen && shortsViewer.isActive() && !service.isLoading()
                 && player.getPlaybackState() == Player.STATE_READY) {
             service.prepareNextShort(shortsViewer.peekNext());
-            loadNextFeedIfNeeded(false);
+            loadMoreShorts(false);
         }
         mobileControls.setVisibility(show && (!fullscreen || !fullscreenControlsHidden)
                 ? View.VISIBLE : View.GONE);
@@ -3672,7 +3727,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             mobileRewind.setEnabled(player.isCommandAvailable(Player.COMMAND_SEEK_BACK));
             mobileForward.setEnabled(player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD));
             boolean prevAvailable = shortsViewer.isActive() ? shortsViewer.canMove(-1) : service.hasPrevious();
-            boolean nextAvailable = shortsViewer.isActive() ? shortsViewer.canMove(1) : service.hasNext();
+            boolean nextAvailable = shortsViewer.isActive()
+                    ? shortsViewer.canMove(1) || !shortFeedExhausted : service.hasNext();
             mobilePrev.setEnabled(prevAvailable);
             mobilePrev.setAlpha(prevAvailable ? 1f : .35f);
             mobileNext.setEnabled(nextAvailable);
@@ -3724,7 +3780,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
         if (shortsViewer.isActive() && pendingShortUrl == null && !service.isShortClipMode()) {
             shortsViewer.clear();
-            nextShortRequested = false;
+            resetShortFeed();
             if (fullscreen) {
                 setFullscreen(false);
                 return;
@@ -4227,19 +4283,15 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void loadNextFeedIfNeeded(boolean fromScroll) {
-        if ((!isHomeFeedTab() && !shortsViewer.isActive())
-                || isFinishing() || isDestroyed() || !oAuthStore.isSignedIn()
+        if (!isHomeFeedTab() || fullscreen || isFinishing() || isDestroyed() || !oAuthStore.isSignedIn()
                 || homeFeedLoading || moreFeedLoading || (!fromScroll && moreFeedFailed)
                 || (!fromScroll && emptyFeedPages >= 3) || homeCursor == null
                 || homeCursor.nextToken == null) return;
         if (!(videoList.getLayoutManager() instanceof LinearLayoutManager manager)) return;
-        final boolean inShorts = shortsViewer.isActive();
-        final int requestedTab = inShorts ? TAB_SHORTS : selectedTab;
+        final int requestedTab = selectedTab;
         int count = requestedTab == TAB_SHORTS ? shortVideos.size() : homeVideos.size();
         int lastVisible = manager.findLastVisibleItemPosition();
-        // A swipe at the tail must paginate even if this sequence began outside the Home feed.
-        if (inShorts ? !fromScroll && shortsViewer.index() < shortsViewer.size() - 4
-                : count > 0 && lastVisible < Math.max(0, count - 7)) return;
+        if (count > 0 && lastVisible < Math.max(0, count - 7)) return;
 
         final YouTubeAccountApi.HomeResult cursor = homeCursor;
         final int generation = homeFeedGeneration;
@@ -4264,10 +4316,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 android.util.Log.i("TubePocketFeed", "Appended feed page: videos=" + homeVideos.size()
                         + " shorts=" + shortVideos.size() + " more="
                         + (homeCursor != null && homeCursor.nextToken != null));
-                onShortFeedPageAvailable();
                 if (isHomeFeedTab()) {
                     refreshList();
-                    if (!shortsViewer.isActive() && selectedTab == requestedTab && currentCount == previousCount) {
+                    if (selectedTab == requestedTab && currentCount == previousCount) {
                         videoList.post(() -> loadNextFeedIfNeeded(false));
                     }
                 }
@@ -4276,10 +4327,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 if (generation != homeFeedGeneration || isDestroyed()) return;
                 moreFeedLoading = false;
                 moreFeedFailed = true;
-                if (nextShortRequested) {
-                    nextShortRequested = false;
-                    showGestureBadge(getString(R.string.tp_shorts_retry), true);
-                }
                 android.util.Log.w("TubePocketFeed", "Could not load the next feed page");
                 if (isHomeFeedTab()) {
                     refreshList();
@@ -4331,7 +4378,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 shortVideos.clear();
                 homeVideos.addAll(result.videos);
                 shortVideos.addAll(result.shorts);
-                onShortFeedPageAvailable();
                 android.util.Log.i("TubePocketFeed", "Loaded first feed page: videos=" + homeVideos.size()
                         + " shorts=" + shortVideos.size() + " more=" + (result.nextToken != null));
                 TabLayout.Tab homeTab = tabs.getTabAt(TAB_HOME);
@@ -4348,10 +4394,6 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             public void onError(@NonNull Throwable error) {
                 if (generation != homeFeedGeneration || isDestroyed()) return;
                 homeFeedLoading = false;
-                if (nextShortRequested) {
-                    nextShortRequested = false;
-                    showGestureBadge(getString(R.string.tp_shorts_retry), true);
-                }
                 if (isHomeFeedTab()) {
                     refreshList();
                     Toast.makeText(MainActivity.this,
