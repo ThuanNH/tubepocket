@@ -10,14 +10,22 @@ android {
         applicationId 'vn.local.tubepocket'
         minSdk 26
         targetSdk 36
-        versionCode 18
-        versionName '0.1.17'
+        versionCode 19
+        versionName '0.1.18'
     }
 
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+        // Match the installed signing identity but allow ART to optimize the
+        // JSON parser and extraction loops. Keep assembleDebug for development.
+        optimized {
+            initWith release
+            debuggable false
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
         }
     }
 

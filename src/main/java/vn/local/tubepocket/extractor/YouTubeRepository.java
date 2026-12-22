@@ -410,18 +410,15 @@ public final class YouTubeRepository {
             String res = nonEmpty(vs.getResolution(), height > 0 ? height + "p" : "Video");
             String label = vs.getFps() > 30 && res.matches("\\d+p") ? res + vs.getFps() : res;
 
-            if (vs.isUrl() && vs.getFormat() == MediaFormat.MPEG_4
-                    && vn.local.tubepocket.playback.OfflineStore.supportsUrl(videoUrl)) {
-                // Prefer a supplied one-file version for the same quality when possible.
+            if (vs.isUrl() && vs.getFormat() == MediaFormat.MPEG_4) {
                 ExtractedVideo.QualityOption existing = offlineMuxed.get(label);
-                if (!needsAudio && (existing == null || existing.audioUrl != null)) {
+                boolean canReplace = needsAudio
+                        ? existing == null && offlineAacUrl != null
+                                && describeVideoCodec(vs).toLowerCase(Locale.ROOT).startsWith("avc")
+                        : existing == null || existing.audioUrl != null;
+                if (canReplace && vn.local.tubepocket.playback.OfflineStore.supportsUrl(videoUrl)) {
                     offlineMuxed.put(label, new ExtractedVideo.QualityOption(
-                            label, describeVideoCodec(vs), videoUrl, null,
-                            vs.getItagItem(), false, height, width));
-                } else if (needsAudio && existing == null && offlineAacUrl != null
-                        && describeVideoCodec(vs).toLowerCase(Locale.ROOT).startsWith("avc")) {
-                    offlineMuxed.put(label, new ExtractedVideo.QualityOption(
-                            label, describeVideoCodec(vs), videoUrl, offlineAacUrl,
+                            label, describeVideoCodec(vs), videoUrl, needsAudio ? offlineAacUrl : null,
                             vs.getItagItem(), false, height, width));
                 }
             }
@@ -872,8 +869,7 @@ public final class YouTubeRepository {
         for (AudioStream candidate : streams) {
             if (candidate == null || !candidate.isUrl()
                     || candidate.getDeliveryMethod() != DeliveryMethod.PROGRESSIVE_HTTP
-                    || candidate.getFormat() != MediaFormat.M4A
-                    || !vn.local.tubepocket.playback.OfflineStore.supportsUrl(candidate.getContent())) continue;
+                    || candidate.getFormat() != MediaFormat.M4A) continue;
             String codec = candidate.getCodec();
             if (codec != null && !codec.isEmpty() && !codec.toLowerCase(Locale.ROOT).startsWith("mp4a.40"))
                 continue;
@@ -883,7 +879,10 @@ public final class YouTubeRepository {
             boolean previousOriginal = best != null && best.getAudioTrackType() == AudioTrackType.ORIGINAL;
             if (best == null || (original && !previousOriginal)
                     || (original == previousOriginal && candidate.getAverageBitrate() > best.getAverageBitrate())) {
-                best = candidate;
+                // Parse long signed URLs only for candidates that could replace the winner.
+                if (vn.local.tubepocket.playback.OfflineStore.supportsUrl(candidate.getContent())) {
+                    best = candidate;
+                }
             }
         }
         return best == null ? null : best.getContent();

@@ -1,0 +1,10 @@
+# Hot parser and extractor code observed during cold playback in the shared extractor.
+HSPLcom/grack/nanojson/JsonParser**;->**(**)**
+HSPLcom/grack/nanojson/JsonTokener**;->**(**)**
+HSPLcom/grack/nanojson/JsonObject;->**(**)**
+HSPLcom/grack/nanojson/JsonArray;->**(**)**
+HSPLorg/schabi/newpipe/extractor/utils/JsonUtils;->**(**)**
+HSPLorg/schabi/newpipe/extractor/stream/StreamInfo;->**(**)**
+HSPLorg/schabi/newpipe/extractor/services/youtube/extractors/YoutubeStreamExtractor;->**(**)**
+HSPLvn/local/tubepocket/extractor/YouTubeRepository;->**(**)**
+HSPLvn/local/tubepocket/extractor/OkHttpDownloader;->**(**)**
