@@ -999,7 +999,7 @@ public final class PlaybackService extends MediaSessionService {
             preparingShortWaiter = callback;
         } else {
             discardBufferedShort(prepared);
-            YouTubeRepository.loadVideo(url, callback);
+            YouTubeRepository.loadVideo(url, !shortClipMode && !retry, callback);
         }
     }
 

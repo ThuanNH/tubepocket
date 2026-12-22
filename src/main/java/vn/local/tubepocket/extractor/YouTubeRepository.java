@@ -246,9 +246,28 @@ public final class YouTubeRepository {
     }
 
     public static void loadVideo(@NonNull String url, @NonNull Callback<ExtractedVideo> callback) {
+        loadVideo(url, false, callback);
+    }
+
+    public static void loadVideo(@NonNull String url, boolean overlapRelated,
+                                 @NonNull Callback<ExtractedVideo> callback) {
         VIDEO_EXECUTOR.execute(() -> {
             try {
-                StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, url);
+                long start = android.os.SystemClock.elapsedRealtime();
+                var source = ServiceList.YouTube.getStreamExtractor(url);
+                if (overlapRelated) {
+                    OkHttpDownloader.beginPageFetchTiming();
+                    try {
+                        OkHttpDownloader.startRelated(source);
+                        source.fetchPage();
+                    } finally {
+                        OkHttpDownloader.endPageFetchTiming();
+                    }
+                }
+                long page = android.os.SystemClock.elapsedRealtime();
+                StreamInfo info = StreamInfo.getInfo(source);
+                if (overlapRelated) Log.i("TubePocket", "Phone extraction page=" + (page - start)
+                        + " info=" + (android.os.SystemClock.elapsedRealtime() - page));
                 ExtractedVideo extracted = mapStreamInfo(info, url);
                 MAIN.post(() -> callback.onSuccess(extracted));
             } catch (Throwable error) {
