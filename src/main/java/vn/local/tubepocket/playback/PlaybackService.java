@@ -286,6 +286,9 @@ public final class PlaybackService extends MediaSessionService {
     private boolean skipPushPreviousOnce;
     private float playbackSpeed = 1.0f;
     private int loadSerial;
+    private int frameRequest = -1;
+    private long requestStarted;
+    private long lookupReady;
     private int backgroundPausedLoadSerial = -1;
     private boolean startedForUse;
     @Nullable private NetworkBufferMonitor bufferNetwork;
@@ -446,6 +449,19 @@ public final class PlaybackService extends MediaSessionService {
                     releaseSpeculativeShortSamples();
                 }
                 notifyListeners();
+            }
+
+            @Override
+            public void onRenderedFirstFrame() {
+                if (frameRequest != loadSerial || player == null) return;
+                frameRequest = -1;
+                long now = android.os.SystemClock.elapsedRealtime();
+                androidx.media3.common.Format format = player.getVideoFormat();
+                Log.i(TAG, "Phone timing lookup=" + (lookupReady - requestStarted)
+                        + " first=" + (now - requestStarted)
+                        + " process=" + (now - android.os.Process.getStartElapsedRealtime()));
+                if (format != null) Log.i(TAG, "Phone decoded height=" + format.height
+                        + " fps=" + format.frameRate);
             }
 
             @Override
@@ -936,6 +952,8 @@ public final class PlaybackService extends MediaSessionService {
 
         final long clampedPos = Math.max(0L, startPositionMs);
         final int requestId = ++loadSerial;
+        requestStarted = android.os.SystemClock.elapsedRealtime();
+        frameRequest = -1;
         pendingUrl = url;
         loading = true;
         errorMessage = null;
@@ -946,6 +964,8 @@ public final class PlaybackService extends MediaSessionService {
             @Override
             public void onSuccess(@NonNull ExtractedVideo result) {
                 if (requestId != loadSerial || player == null) return;
+                lookupReady = android.os.SystemClock.elapsedRealtime();
+                frameRequest = requestId;
                 loading = false;
                 pendingUrl = null;
                 // Preserve changes to Play/Pause made while a failed source was being refreshed.
@@ -1054,6 +1074,9 @@ public final class PlaybackService extends MediaSessionService {
         currentVideo = video;
         currentVideoFromShorts = shortClipMode;
         currentQualityIndex = resolveInitialQualityIndex(video);
+        if (currentQualityIndex >= 0 && currentQualityIndex < video.videoQualities.size()) {
+            Log.i(TAG, "Phone quality selected=" + video.videoQualities.get(currentQualityIndex).label);
+        }
         currentAudioTrackIndex = 0;
         errorMessage = null;
         if (!shortClipMode && queue.remove(video.item)) {
