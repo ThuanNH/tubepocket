@@ -1203,7 +1203,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                                     @Override public void onError(@NonNull String msg) {}
                                 });
                     }
-                    Toast.makeText(this, "Casting playlist to " + carName, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Playing playlist on " + carName, Toast.LENGTH_SHORT).show();
                     return;
                 }
             }
@@ -2010,19 +2010,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
                         .getString(KEY_CAR_NAME, hp.host);
                 String[] options = {
-                        "Play on Receiver (" + carName + ") & Sync",
-                        "Play on This Device Only"
+                        "Play on " + carName,
+                        "Play here only"
                 };
                 new AlertDialog.Builder(this)
                         .setTitle(R.string.tp_play_video)
                         .setItems(options, (d, which) -> {
                             if (which == 0) {
-                                if (service != null) {
-                                    service.stopLocalPlayback();
-                                }
-                                if (remoteStateBadge != null) {
-                                    remoteStateBadge.setText("Loading…");
-                                }
                                 sendPlayToCar(hp, url, fromQueue);
                             } else {
                                 playUrlLocally(url, fromQueue);
@@ -2097,7 +2091,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                         uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 1400L);
                         Toast.makeText(
                                 MainActivity.this,
-                                "Sent to " + carName + " at " + formatTimeMs(posMs),
+                                "Continued on " + carName + " at " + formatTimeMs(posMs),
                                 Toast.LENGTH_SHORT).show();
                     }
 
@@ -2506,7 +2500,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         scheduleRemoteStatusPoll(RemotePollPolicy.statusDelay(info.isPlaying,
                 info.isLoading || info.playbackState == Player.STATE_BUFFERING));
         if (remoteDeviceLabel != null) {
-            remoteDeviceLabel.setText("Casting to " + info.device);
+            remoteDeviceLabel.setText("Connected to " + info.device);
         }
         if (remoteTitle != null) {
             remoteTitle.setText(info.playingTitle.isEmpty()
@@ -2820,7 +2814,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             if (!hideChrome && clientTarget != null && service != null && service.getCurrentVideo() != null) {
                 String labelName = (savedCarName != null && !savedCarName.trim().isEmpty())
                         ? savedCarName.trim() : clientTarget.host;
-                btnHandoffToReceiver.setText("Send to " + labelName + " & Sync");
+                btnHandoffToReceiver.setText("Continue on " + labelName);
                 btnHandoffToReceiver.setVisibility(View.VISIBLE);
             } else {
                 btnHandoffToReceiver.setVisibility(View.GONE);
@@ -2847,7 +2841,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             } else if (!hideChrome && clientTarget != null && hasLocalVideo) {
                 String labelName = (savedCarName != null && !savedCarName.trim().isEmpty())
                         ? savedCarName.trim() : clientTarget.host;
-                carStatusLabel.setText("Receiver: " + labelName + " (Playing locally)");
+                carStatusLabel.setText("Connected to " + labelName + " (playing locally)");
                 btnCarBarPrimary.setText(R.string.tp_send_here);
                 btnCarBarPrimary.setOnClickListener(v -> handoffCurrentVideoToReceiver());
                 btnCarBarAction.setText(R.string.tp_disconnect);
@@ -2866,7 +2860,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 String labelName = (savedCarName != null && !savedCarName.trim().isEmpty())
                         ? savedCarName.trim() : clientTarget.host;
                 if (lastRemoteStatus == null && remoteDeviceLabel != null) {
-                    remoteDeviceLabel.setText("Casting to " + labelName);
+                    remoteDeviceLabel.setText("Playing on " + labelName);
                 }
                 carRemotePanel.setVisibility(View.VISIBLE);
             } else {
@@ -2924,9 +2918,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         String carName = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
                 .getString(KEY_CAR_NAME, saved.host);
         String[] options = {
-                "Play on Car (" + carName + ")",
-                "Add to Car Queue",
-                "Car & Share Setup…"
+                "Play on " + carName,
+                "Add to " + carName + " queue",
+                "TubePocket remote setup…"
         };
         new AlertDialog.Builder(this)
                 .setTitle(item.title)
@@ -2953,6 +2947,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         CarRemoteClient.sendPlay(hp.host, hp.port, url, fromQueue, new CarRemoteClient.Callback<>() {
             @Override
             public void onSuccess(@NonNull Boolean result) {
+                if (isCurrentRemoteReceiver(hp) && service != null) {
+                    service.stopLocalPlayback();
+                }
+                if (remoteStateBadge != null) remoteStateBadge.setText("Syncing…");
+                refreshUi();
                 Toast.makeText(MainActivity.this, "Playing on " + carName + "!", Toast.LENGTH_SHORT).show();
                 uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 500L);
                 uiHandler.postDelayed(MainActivity.this::pollRemoteStatusOnce, 1500L);
@@ -2999,26 +2998,31 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root);
 
+        LinearLayout hostSection = new LinearLayout(this);
+        hostSection.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout connectSection = new LinearLayout(this);
+        connectSection.setOrientation(LinearLayout.VERTICAL);
+
         LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(qrPx, qrPx);
         qrLp.gravity = Gravity.CENTER_HORIZONTAL;
         qrLp.topMargin = pad / 2;
 
-        // Section 1: Unified 1-QR Host & Share
-        root.addView(makeSectionTitle("1. Host & Share (1 QR — Remote + Android APK)"));
+        // The mobile app is primarily a controller. Its receiver/QR setup is secondary.
+        hostSection.addView(makeSectionTitle("Use this device as a TubePocket receiver"));
         boolean bundleAvailable = new BundledApks(this).hasAny();
         TextView carHostDesc = makeSubLabel(bundleAvailable
-                ? "On the same Wi-Fi, scan to use the remote or download either bundled installer."
-                : "On the same Wi-Fi, scan to use the remote. This standalone build does not include installers.");
-        root.addView(carHostDesc);
+                ? "On the same Wi-Fi, scan to use the browser remote or download either bundled installer."
+                : "On the same Wi-Fi, scan to use the browser remote. This build does not include installers.");
+        hostSection.addView(carHostDesc);
 
-        MaterialButton btnToggleCarHost = makeDialogButton("Start Host & Show QR", true);
+        MaterialButton btnToggleCarHost = makeDialogButton(getString(R.string.tp_start_host_qr), true);
         ImageView qrCarHost = new ImageView(this);
         qrCarHost.setLayoutParams(qrLp);
         TextView carHostUrlView = makeSubLabel("");
         carHostUrlView.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.addView(btnToggleCarHost);
-        root.addView(qrCarHost);
-        root.addView(carHostUrlView);
+        hostSection.addView(btnToggleCarHost);
+        hostSection.addView(qrCarHost);
+        hostSection.addView(carHostUrlView);
 
         SwitchCompat switchAutoStartHost = new SwitchCompat(this);
         switchAutoStartHost.setText(R.string.tp_auto_start_host);
@@ -3036,11 +3040,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                             : "Host auto-start disabled",
                     Toast.LENGTH_SHORT).show();
         });
-        root.addView(switchAutoStartHost);
+        hostSection.addView(switchAutoStartHost);
 
         MaterialButton btnQuickShare = makeDialogButton("Share a bundled installer", false);
         btnQuickShare.setOnClickListener(v -> ApkShareServer.shareApkViaSystemSheet(this));
-        if (new BundledApks(this).hasAny()) root.addView(btnQuickShare);
+        if (new BundledApks(this).hasAny()) hostSection.addView(btnQuickShare);
 
         Runnable refreshCarHostUi = () -> {
             boolean active = service != null && service.isCarReceiverActive();
@@ -3083,7 +3087,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 clearSavedCarTarget();
                 int p = service.startCarReceiver();
                 if (p <= 0) {
-                    Toast.makeText(this, "Could not start Receiver Host", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Could not start TubePocket receiver", Toast.LENGTH_SHORT).show();
                 } else {
                     for (int i = discoveredBox.getChildCount() - 1; i >= 0; i--) {
                         View child = discoveredBox.getChildAt(i);
@@ -3105,16 +3109,21 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         });
         refreshCarHostUi.run();
 
-        // Section 2: Connect to Receiver (Scan & Cast)
-        root.addView(makeSectionTitle("2. Connect to Receiver (Scan & Cast)"));
-        MaterialButton btnScanReceivers = makeDialogButton("Scan for Receivers", false);
-        TextView scanStatusView = makeSubLabel("Scanning local Wi-Fi for TubePocket receivers…");
-        root.addView(btnScanReceivers);
-        root.addView(scanStatusView);
-        root.addView(discoveredBox);
+        connectSection.addView(makeSectionTitle("Connect to a TubePocket device"));
+        MaterialButton btnScanReceivers = makeDialogButton("Find TubePocket devices", false);
+        TextView scanStatusView = makeSubLabel("Searching this local network for TubePocket devices…");
+        connectSection.addView(btnScanReceivers);
+        connectSection.addView(scanStatusView);
+        connectSection.addView(discoveredBox);
+
+        MaterialButton btnManualAddress = makeDialogButton("Enter device address manually", false);
+        LinearLayout manualAddressBox = new LinearLayout(this);
+        manualAddressBox.setOrientation(LinearLayout.VERTICAL);
+        manualAddressBox.setVisibility(View.GONE);
+        connectSection.addView(btnManualAddress);
 
         EditText carInput = new EditText(this);
-        carInput.setHint("Receiver IP:Port (e.g. 192.168.43.120:8787)");
+        carInput.setHint("Device address (IP:port, advanced)");
         carInput.setTextColor(primaryText);
         carInput.setHintTextColor(secondaryText);
         carInput.setBackgroundColor(inputBgColor);
@@ -3125,18 +3134,24 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (savedHp != null) {
             carInput.setText(savedHp.host + ":" + savedHp.port);
         }
-        root.addView(carInput);
+        manualAddressBox.addView(carInput);
 
         TextView carConnStatus = makeSubLabel(savedHp != null
-                ? "Connected Receiver: " + savedHp.host + ":" + savedHp.port
-                : "Tap a discovered receiver above or enter IP:Port.");
-        root.addView(carConnStatus);
+                ? "Connected device: " + savedHp.host + ":" + savedHp.port
+                : "Tap a discovered TubePocket device above, or use the advanced address.");
+        manualAddressBox.addView(carConnStatus);
 
-        MaterialButton btnTestCar = makeDialogButton("Connect / Test", true);
+        MaterialButton btnTestCar = makeDialogButton("Connect", true);
         MaterialButton btnDisconnectCar = makeDialogButton("Disconnect", false);
         btnDisconnectCar.setVisibility(savedHp != null ? View.VISIBLE : View.GONE);
-        root.addView(btnTestCar);
-        root.addView(btnDisconnectCar);
+        manualAddressBox.addView(btnTestCar);
+        manualAddressBox.addView(btnDisconnectCar);
+        connectSection.addView(manualAddressBox);
+        btnManualAddress.setOnClickListener(v -> {
+            boolean show = manualAddressBox.getVisibility() != View.VISIBLE;
+            manualAddressBox.setVisibility(show ? View.VISIBLE : View.GONE);
+            btnManualAddress.setText(show ? "Hide manual address" : "Enter device address manually");
+        });
 
         final AlertDialog[] dialogHolder = new AlertDialog[1];
 
@@ -3144,7 +3159,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             CarRemoteClient.HostPort hp = CarRemoteClient.parseHostPort(
                     carInput.getText().toString(), CarReceiverServer.DEFAULT_PORT);
             if (hp == null) {
-                Toast.makeText(this, "Enter a valid Receiver IP:Port", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Enter a valid device IP:port", Toast.LENGTH_SHORT).show();
                 return;
             }
             carConnStatus.setText("Connecting to " + hp.host + ":" + hp.port + "…");
@@ -3192,7 +3207,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             }
             discoveredBox.removeAllViews();
             seenTargets.clear();
-            scanStatusView.setText("Scanning local Wi-Fi for TubePocket receivers…");
+            scanStatusView.setText("Searching this local network for TubePocket devices…");
             try {
                 NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
                     @Override public void onDiscoveryStarted(String regType) {}
@@ -3218,7 +3233,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                                             ? service.getCarReceiverPort() : -1;
                                     if (activeCarPort > 0 && port == activeCarPort && localIpSet.contains(ip)) return;
                                     String key = ip + ":" + port;
-                                    String label = resolved.getServiceName() + " (" + key + ")";
+                                    String label = resolved.getServiceName();
                                     runOnUiThread(() -> {
                                         if (isFinishing() || isDestroyed()) return;
                                         int livePort = (service != null && service.isCarReceiverActive())
@@ -3226,7 +3241,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                                         if (livePort > 0 && port == livePort && localIpSet.contains(ip)) return;
                                         if (!seenTargets.add(key)) return;
                                         scanStatusView.setText("Found " + seenTargets.size() + " receiver(s):");
-                                        MaterialButton foundBtn = makeDialogButton("Connect: " + label, false);
+                                        MaterialButton foundBtn = makeDialogButton("Connect to " + label, false);
                                         foundBtn.setTag(key);
                                         foundBtn.setOnClickListener(v -> {
                                             carInput.setText(key);
@@ -3248,6 +3263,16 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         };
         btnScanReceivers.setOnClickListener(v -> startReceiverScan.run());
         startReceiverScan.run();
+
+        // Keep the display-oriented TV app host-first, while the mobile app is connect-first.
+        boolean isTvDisplayApp = getPackageName().endsWith(".tv");
+        if (isTvDisplayApp) {
+            root.addView(hostSection);
+            root.addView(connectSection);
+        } else {
+            root.addView(connectSection);
+            root.addView(hostSection);
+        }
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.tp_car_and_share)
@@ -5706,12 +5731,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         actions.add(() -> copyVideoUrl(item.url));
 
         if (savedCar != null) {
-            labels.add("Play on Car (" + carName + ")");
+            labels.add("Play on " + carName);
             actions.add(() -> sendPlayToCar(savedCar, item.url));
-            labels.add("Add to Car Queue");
+            labels.add("Add to " + carName + " queue");
             actions.add(() -> sendQueueToCar(savedCar, item));
         }
-        labels.add("Car & Share Setup…");
+        labels.add("TubePocket remote setup…");
         actions.add(this::showCarAndShareDialog);
 
         new AlertDialog.Builder(this)
