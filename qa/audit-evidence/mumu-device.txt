@@ -1,0 +1,8 @@
+MUMU endpoint: 127.0.0.1:7555
+ADB state: device
+Model: SM-S938U
+Android: 12 (API 32)
+Display: Physical size: 900x1600; Physical density: 240
+APK SHA-256: 10D3B4CD87D7161732EBDF4A5977CABCC1D9E44AA265D72D6C1AD260ADDBA72E
+Foreground: topResumedActivity=ActivityRecord{3bdb5d0 u0 vn.local.tubepocket/.ui.MainActivity t1138}
+

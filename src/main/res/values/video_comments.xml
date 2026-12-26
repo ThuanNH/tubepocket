@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tp_comments">Comments</string>
+    <string name="tp_comments_close">Close</string>
+    <string name="tp_comments_loading">Loading comments…</string>
+    <string name="tp_comments_loading_more">Loading more comments…</string>
+    <string name="tp_comments_disabled">Comments are turned off for this video.</string>
+    <string name="tp_comments_live_chat">This video has live chat. Live chat is not shown here.</string>
+    <string name="tp_comments_empty">No comments yet.</string>
+    <string name="tp_comments_empty_page">No comments on this page.</string>
+    <string name="tp_comments_error">Could not load comments.</string>
+    <string name="tp_comments_more_error">Could not load more comments.</string>
+    <string name="tp_comments_retry">Retry</string>
+    <string name="tp_comments_load_more">Load more comments</string>
+    <string name="tp_comments_unknown_author">Unknown commenter</string>
+</resources>

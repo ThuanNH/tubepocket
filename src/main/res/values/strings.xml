@@ -111,7 +111,7 @@
     <string name="tp_refresh_feeds">Refresh feeds</string>
     <string name="tp_allow_background">Allow background</string>
     <string name="tp_youtube_sign_in">Sign in to YouTube</string>
-    <string name="tp_youtube_sign_in_explanation">Sign in to load recommendations, Watch Later, playlists, and age-confirmed videos. Your session stays on this device.</string>
+    <string name="tp_youtube_sign_in_explanation">Sign in to load recommendations, Watch Later, playlists, and age-confirmed videos. Your sign-in credentials stay on this device. When Car Host is on, reachable local clients can view selected account data and send playback controls.</string>
     <string name="tp_youtube_browser_sign_in">Sign in with YouTube browser</string>
     <string name="tp_import_cookies">Import cookies.txt</string>
     <string name="tp_cookie_sign_in">Sign in with cookies</string>
@@ -230,6 +230,7 @@
     <string name="tp_remote">Remote</string>
     <string name="tp_qr_ready">QR: Ready</string>
     <string name="tp_car_host_active">Car host</string>
+    <string name="tp_car_host_status">Car Host ON • %1$s</string>
     <string name="tp_car_client_active">Car remote</string>
     <string name="tp_download_video_format">%1$s video</string>
     <string name="tp_guest_home_title">Start watching</string>

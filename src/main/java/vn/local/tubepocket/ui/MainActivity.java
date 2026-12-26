@@ -244,6 +244,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     private TextView ageBadge;
     private TextView modeBadge;
     private TextView videoStats;
+    private MaterialButton btnComments;
+    private LinearLayout playerStage;
+    private FrameLayout playerCommentsDock;
+    private View queueBrowseButton;
+    private View btnPlayerQueue;
+    @Nullable private View queueDockView;
+    @Nullable private VideoCommentsDialog commentsDialog;
     private TextView playerError;
     private MaterialButton btnHandoffToReceiver;
     private MaterialButton btnPrev;
@@ -494,6 +501,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
+            closeVideoComments();
             // Android still owns the binding and will reconnect; onStop must unbind it.
             service = null;
         }
@@ -584,6 +592,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Override
     protected void onStop() {
         super.onStop();
+        closeVideoComments();
+        closeQueueDock();
         isActivityResumed = false;
         stopRemoteSyncLoops();
         stopInAppSpeechRecognizer(inAppSpeechRecognizer != null);
@@ -628,6 +638,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     @Override
     protected void onDestroy() {
+        closeVideoComments();
+        closeQueueDock();
         isActivityResumed = false;
         stopRemoteSyncLoops();
         stopInAppSpeechRecognizer(false);
@@ -655,7 +667,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        closeVideoComments();
+        closeQueueDock();
         updateBrowseSpan(newConfig.screenWidthDp);
+        applyTabletHeader(newConfig);
+        if (queueBrowseButton != null && selectedTab == TAB_QUEUE && adapter != null) refreshList();
         if (isInPictureInPictureMode() || service == null
                 || service.getCurrentVideo() == null || service.isAudioOnly()) {
             return;
@@ -677,6 +693,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         boolean wasInPip = inPipMode;
         inPipMode = isInPictureInPictureMode;
+        if (inPipMode) {
+            closeVideoComments();
+            closeQueueDock();
+        }
         updatePipLayout(isInPictureInPictureMode);
         if (isInPictureInPictureMode) {
             pipExitPendingStop = false;
@@ -754,6 +774,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         remoteVolumeBar = findViewById(R.id.remote_volume_bar);
         playerSection = findViewById(R.id.player_section);
         playerFrame = findViewById(R.id.player_frame);
+        playerStage = findViewById(R.id.player_stage);
+        playerCommentsDock = findViewById(R.id.player_comments_dock);
         mainPlayerView = findViewById(R.id.main_player_view);
         playerOverlayTopBar = findViewById(R.id.player_overlay_top_bar);
         mobileControls = findViewById(R.id.mobile_playback_controls);
@@ -781,6 +803,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         ageBadge = findViewById(R.id.age_badge);
         modeBadge = findViewById(R.id.mode_badge);
         videoStats = findViewById(R.id.video_stats);
+        btnComments = findViewById(R.id.btn_comments);
+        btnPlayerQueue = findViewById(R.id.btn_player_queue);
+        btnPlayerQueue.setOnClickListener(v -> {
+            if (queueDockView == null) showQueueDock();
+            else closeQueueDock();
+        });
         playerError = findViewById(R.id.player_error);
         btnHandoffToReceiver = findViewById(R.id.btn_handoff_to_receiver);
         btnPrev = findViewById(R.id.btn_prev);
@@ -809,6 +837,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         mainAppBar = findViewById(R.id.main_appbar);
         videoList = findViewById(R.id.video_list);
         emptyState = findViewById(R.id.empty_state);
+        queueBrowseButton = findViewById(R.id.btn_queue_browse);
+        queueBrowseButton.setOnClickListener(v -> openGuestHomeTab(TAB_HOME));
+        applyTabletHeader(getResources().getConfiguration());
         listLoading = findViewById(R.id.list_loading);
 
         if (mainAppBar != null
@@ -855,7 +886,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         tabs.addTab(tabs.newTab().setText(R.string.tp_up_next));
         tabs.addTab(tabs.newTab().setText(R.string.tp_queue));
         tabs.addTab(tabs.newTab().setText(R.string.tp_history));
-        tabs.addTab(tabs.newTab().setText(R.string.tp_search));
+        tabs.addTab(tabs.newTab().setText(isWideLayout(getResources().getConfiguration()) ? R.string.tp_tablet_results : R.string.tp_search));
         TabLayout.Tab defaultTab = tabs.getTabAt(selectedTab);
         if (defaultTab != null) defaultTab.select();
         tabs.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
@@ -942,6 +973,53 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         return widthDp >= 640 ? 2 : 1;
     }
 
+    private static boolean isWideLayout(Configuration config) {
+        return config.orientation == Configuration.ORIENTATION_LANDSCAPE
+                && config.screenWidthDp >= 840 && config.screenHeightDp >= 480;
+    }
+
+    private void applyTabletHeader(Configuration config) {
+        LinearLayout top = findViewById(R.id.top_header_container);
+        LinearLayout actions = findViewById(R.id.top_account_bar);
+        LinearLayout search = findViewById(R.id.search_bar_container);
+        if (top == null || actions == null || search == null || headerInfo == null) return;
+        boolean wide = isWideLayout(config);
+        ViewGroup destination = wide ? actions : top;
+        if (search.getParent() != destination) {
+            View focused = search.findFocus();
+            if (search.getParent() instanceof ViewGroup parent) parent.removeView(search);
+            float density = getResources().getDisplayMetrics().density;
+            int gutter = Math.round(10 * density);
+            if (wide) {
+                LinearLayout.LayoutParams titleParams = (LinearLayout.LayoutParams) headerInfo.getLayoutParams();
+                titleParams.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                titleParams.weight = 0;
+                headerInfo.setMaxWidth(Math.round(170 * density));
+                headerInfo.setLayoutParams(titleParams);
+                search.setPaddingRelative(gutter, 0, gutter, 0);
+                searchInput.setBackgroundResource(R.drawable.tp_tablet_search_surface);
+                actions.addView(search, 1, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            } else {
+                LinearLayout.LayoutParams titleParams = (LinearLayout.LayoutParams) headerInfo.getLayoutParams();
+                titleParams.width = 0;
+                titleParams.weight = 1f;
+                headerInfo.setMaxWidth(Integer.MAX_VALUE);
+                headerInfo.setLayoutParams(titleParams);
+                search.setPaddingRelative(gutter, Math.round(2 * density),
+                        gutter, Math.round(8 * density));
+                searchInput.setBackgroundResource(R.drawable.bg_pill);
+                top.addView(search, top.indexOfChild(actions) + 1, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            if (focused != null) focused.requestFocus();
+        }
+        if (tabs != null) {
+            TabLayout.Tab searchTab = tabs.getTabAt(TAB_SEARCH);
+            if (searchTab != null) searchTab.setText(wide ? R.string.tp_tablet_results : R.string.tp_search);
+        }
+    }
+
     private void updateBrowseSpan(int widthDp) {
         if (videoList != null && videoList.getLayoutManager() instanceof GridLayoutManager grid) {
             int span = browseSpan(widthDp);
@@ -955,6 +1033,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             btnRefresh.setOnClickListener(v -> handleRefreshAction());
         }
         videoTitle.setOnClickListener(this::showPlayingTitleMenu);
+        btnComments.setOnClickListener(v -> showVideoComments());
         mobileControls.findViewById(R.id.tp_fullscreen_title).setOnClickListener(this::showPlayingTitleMenu);
         if (btnQueueClear != null) {
             btnQueueClear.setOnClickListener(v -> confirmClearQueue());
@@ -1139,6 +1218,16 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (queueDockView != null) {
+                    closeQueueDock();
+                    btnPlayerQueue.requestFocus();
+                    return;
+                }
+                if (commentsDialog != null && commentsDialog.isDocked()) {
+                    closeVideoComments();
+                    if (btnComments != null) btnComments.requestFocus();
+                    return;
+                }
                 if (isVoiceListening) {
                     stopInAppSpeechRecognizer(true);
                     if (btnVoiceSearch != null) btnVoiceSearch.requestFocus();
@@ -2713,7 +2802,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         if (btnCarShare != null) {
             if (isHost) {
                 btnCarShare.setText(R.string.tp_car_host_active);
-                btnCarShare.setTextColor(0xFFFF5252);
+                btnCarShare.setTextColor(ContextCompat.getColor(this, R.color.tp_accent));
             } else if (clientTarget != null) {
                 btnCarShare.setText(R.string.tp_car_client_active);
                 btnCarShare.setTextColor(0xFF4ADE80);
@@ -2744,7 +2833,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 String url = (ip != null && hostPort > 0)
                         ? "http://" + ip + ":" + hostPort
                         : "port " + hostPort + " (no Wi-Fi IP)";
-                carStatusLabel.setText("Car Host ON • " + url);
+                carStatusLabel.setText(getString(R.string.tp_car_host_status, url));
                 btnCarBarPrimary.setText("QR");
                 btnCarBarPrimary.setOnClickListener(v -> showCarAndShareDialog());
                 btnCarBarAction.setText(R.string.tp_stop);
@@ -3656,6 +3745,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
             lp.height = targetHeight;
             playerFrame.setLayoutParams(lp);
         }
+        if (playerCommentsDock != null && playerCommentsDock.getVisibility() == View.VISIBLE) {
+            ViewGroup.LayoutParams dockParams = playerCommentsDock.getLayoutParams();
+            if (dockParams.height != targetHeight) {
+                dockParams.height = targetHeight;
+                playerCommentsDock.setLayoutParams(dockParams);
+            }
+        }
     }
 
     private void setFullscreen(boolean enable) {
@@ -3687,6 +3783,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void applyFullscreenUi(boolean enable) {
+        if (enable) {
+            closeVideoComments();
+            closeQueueDock();
+        }
         android.widget.ImageButton fullToggle = mobileControls.findViewById(R.id.tp_player_fullscreen);
         fullToggle.setImageResource(enable ? R.drawable.tp_phone_exit : R.drawable.tp_phone_full);
         fullToggle.setContentDescription(getString(enable ? R.string.tp_exit_full_screen : R.string.tp_full_screen));
@@ -3782,6 +3882,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 ? ViewGroup.LayoutParams.MATCH_PARENT
                 : computeNonFullscreenPlayerHeightPx();
         playerFrame.setLayoutParams(frameParams);
+        ViewGroup.LayoutParams stageParams = playerStage.getLayoutParams();
+        stageParams.height = fullOverlay
+                ? ViewGroup.LayoutParams.MATCH_PARENT
+                : ViewGroup.LayoutParams.WRAP_CONTENT;
+        playerStage.setLayoutParams(stageParams);
 
         ViewGroup.LayoutParams sectionParams = playerSection.getLayoutParams();
         sectionParams.height = fullOverlay
@@ -3891,6 +3996,13 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void refreshUi() {
+        String commentVideoId = currentCommentVideoId();
+        btnComments.setVisibility(commentVideoId == null ? View.GONE : View.VISIBLE);
+        boolean queueAvailable = commentVideoId != null && service != null
+                && !service.isAudioOnly() && canDockPlayer();
+        btnPlayerQueue.setVisibility(queueAvailable ? View.VISIBLE : View.GONE);
+        if (!queueAvailable) closeQueueDock();
+        if (commentsDialog != null) commentsDialog.dismissUnless(commentVideoId);
         refreshTitleTranslateButton();
         refreshCarModeUi();
         if (service == null) {
@@ -4115,6 +4227,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
     }
 
     private void refreshList() {
+        if (queueBrowseButton != null) queueBrowseButton.setVisibility(View.GONE);
         boolean showingPlaylistProgress = selectedTab == TAB_PLAYLISTS && playlistPending;
         if (browseHeading != null) {
             String section = switch (selectedTab) {
@@ -4224,7 +4337,9 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                 if (queueHeaderBar != null) queueHeaderBar.setVisibility(View.GONE);
                 if (hasSearchResults) {
                     data = searchResults;
-                    emptyText = searchPending ? getString(R.string.tp_searching_youtube) : getString(R.string.tp_no_search_results);
+                    emptyText = searchPending ? getString(R.string.tp_searching_youtube)
+                            : searchFailed ? getString(R.string.tp_search_failed)
+                            : getString(R.string.tp_no_search_results);
                 } else if (service != null && service.getCurrentVideo() != null) {
                     data = service.getCurrentVideo().relatedVideos;
                     emptyText = getString(R.string.tp_no_related);
@@ -4238,6 +4353,10 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         adapter.setItems(data, actionLabel);
         emptyState.setText(emptyText);
         emptyState.setVisibility(data.isEmpty() ? View.VISIBLE : View.GONE);
+        if (queueBrowseButton != null && selectedTab == TAB_QUEUE && data.isEmpty()
+                && isWideLayout(getResources().getConfiguration())) {
+            queueBrowseButton.setVisibility(View.VISIBLE);
+        }
     }
 
     private boolean shouldAutoEnterPip() {
@@ -4468,19 +4587,21 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
     private void loadSignedInAccountAndFeeds() {
         if (!oAuthStore.isSignedIn()) return;
+        final int generation = ++homeFeedGeneration;
         YouTubeAccountApi.fetchAccountProfile(oAuthStore, new YouTubeAccountApi.Callback<>() {
             @Override
             public void onSuccess(@NonNull String name) {
+                if (generation != homeFeedGeneration || isDestroyed() || !oAuthStore.isSignedIn()) return;
                 updateAccountButton();
             }
 
             @Override
             public void onError(@NonNull Throwable error) {
+                if (generation != homeFeedGeneration || isDestroyed() || !oAuthStore.isSignedIn()) return;
                 updateAccountButton();
             }
         });
 
-        final int generation = ++homeFeedGeneration;
         homeFeedLoading = true;
         moreFeedLoading = false;
         moreFeedFailed = false;
@@ -4525,6 +4646,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         YouTubeAccountApi.fetchMyPlaylists(oAuthStore, new YouTubeAccountApi.Callback<>() {
             @Override
             public void onSuccess(@NonNull List<PlaylistItem> playlists) {
+                if (generation != homeFeedGeneration || isDestroyed() || !oAuthStore.isSignedIn()) return;
                 myPlaylists.clear();
                 myPlaylists.addAll(playlists);
                 if (selectedTab == TAB_PLAYLISTS && activePlaylistVideos == null) {
@@ -4534,6 +4656,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
             @Override
             public void onError(@NonNull Throwable error) {
+                if (generation != homeFeedGeneration || isDestroyed() || !oAuthStore.isSignedIn()) return;
                 if (selectedTab == TAB_PLAYLISTS) {
                     Toast.makeText(MainActivity.this,
                             "Playlists error: " + error.getMessage(), Toast.LENGTH_SHORT).show();
@@ -4567,7 +4690,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         YouTubeAccountApi.fetchPlaylistVideos(oAuthStore, item.id, new YouTubeAccountApi.Callback<>() {
             @Override
             public void onSuccess(@NonNull List<VideoItem> result) {
-                if (generation != playlistGeneration || isDestroyed()) return;
+                if (generation != playlistGeneration || isDestroyed() || !oAuthStore.isSignedIn()) return;
                 playlistPending = false;
                 activePlaylistVideos = new ArrayList<>(result);
                 refreshList();
@@ -4575,7 +4698,7 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
 
             @Override
             public void onError(@NonNull Throwable error) {
-                if (generation != playlistGeneration || isDestroyed()) return;
+                if (generation != playlistGeneration || isDestroyed() || !oAuthStore.isSignedIn()) return;
                 playlistPending = false;
                 Toast.makeText(MainActivity.this,
                         "Failed to load playlist: " + error.getMessage(), Toast.LENGTH_LONG).show();
@@ -4712,7 +4835,11 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                     .setPositiveButton(R.string.tp_refresh_feeds, (d, w) -> loadSignedInAccountAndFeeds())
                     .setNegativeButton(R.string.tp_sign_out, (d, w) -> {
                         oAuthStore.signOut();
+                        android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
+                        cookies.removeAllCookies(ignored -> cookies.flush());
+                        android.webkit.WebStorage.getInstance().deleteAllData();
                         homeFeedGeneration++;
+                        playlistGeneration++;
                         homeFeedLoading = moreFeedLoading = moreFeedFailed = false;
                         homeCursor = null;
                         consumedFeedTokens.clear();
@@ -4721,6 +4848,8 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                         myPlaylists.clear();
                         activePlaylistVideos = null;
                         activePlaylistTitle = null;
+                        activeRemotePlaylist = null;
+                        playlistPending = false;
                         updateAccountButton();
                         refreshList();
                         Toast.makeText(this, R.string.tp_signed_out, Toast.LENGTH_SHORT).show();
@@ -4735,19 +4864,58 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         }
 
         boolean unrestricted = isIgnoringBatteryOptimizations();
+        LinearLayout guestOptions = (LinearLayout) buildLockscreenControlSetting();
+        float density = getResources().getDisplayMetrics().density;
+        MaterialButton browserSignIn = new MaterialButton(this);
+        browserSignIn.setText(R.string.tp_youtube_browser_sign_in);
+        browserSignIn.setAllCaps(false);
+        browserSignIn.setMinHeight(Math.round(48 * density));
+        browserSignIn.setOnClickListener(v -> {
+            if (accountDialog != null) accountDialog.dismiss();
+            launchYouTubeWebSignIn();
+        });
+        guestOptions.addView(browserSignIn, 0);
+
+        MaterialButton importCookies = new MaterialButton(this);
+        importCookies.setText(R.string.tp_import_cookies);
+        importCookies.setAllCaps(false);
+        importCookies.setMinHeight(Math.round(48 * density));
+        importCookies.setOnClickListener(v -> {
+            if (accountDialog != null) accountDialog.dismiss();
+            showCookieSignInDialog();
+        });
+        guestOptions.addView(importCookies, 1);
+
+        if (!unrestricted) {
+            MaterialButton allowBackground = new MaterialButton(this);
+            allowBackground.setText(R.string.tp_allow_background);
+            allowBackground.setAllCaps(false);
+            allowBackground.setMinHeight(Math.round(48 * density));
+            allowBackground.setOnClickListener(v -> {
+                if (accountDialog != null) accountDialog.dismiss();
+                requestIgnoreBatteryOptimizations();
+            });
+            guestOptions.addView(allowBackground, 2);
+        }
+        MaterialButton cancelSignIn = new MaterialButton(this);
+        cancelSignIn.setText(R.string.tp_cancel);
+        cancelSignIn.setAllCaps(false);
+        cancelSignIn.setMinHeight(Math.round(48 * density));
+        cancelSignIn.setOnClickListener(v -> {
+            if (accountDialog != null) accountDialog.dismiss();
+        });
+        guestOptions.addView(cancelSignIn, unrestricted ? 2 : 3);
+        ScrollView guestOptionsScroll = new ScrollView(this);
+        guestOptionsScroll.setFillViewport(false);
+        guestOptionsScroll.addView(guestOptions);
+        guestOptionsScroll.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(300 * density)));
         AlertDialog.Builder guestDlg = new AlertDialog.Builder(this)
                 .setTitle(R.string.tp_youtube_sign_in)
                 .setMessage(getString(R.string.tp_youtube_sign_in_explanation) + "\n\n"
                         + getString(R.string.tp_background_audio, getString(
                                 unrestricted ? R.string.tp_battery_unrestricted : R.string.tp_battery_optimized)))
-                .setView(buildLockscreenControlSetting())
-                .setPositiveButton(R.string.tp_youtube_browser_sign_in, (d, w) -> launchYouTubeWebSignIn())
-                .setNegativeButton(R.string.tp_cancel, null);
-        if (!unrestricted) {
-            guestDlg.setNeutralButton(R.string.tp_allow_background, (d, w) -> requestIgnoreBatteryOptimizations());
-        } else {
-            guestDlg.setNeutralButton(R.string.tp_import_cookies, (d, w) -> showCookieSignInDialog());
-        }
+                .setView(guestOptionsScroll);
         accountDialog = guestDlg.show();
     }
 
@@ -5245,6 +5413,142 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
         menu.show();
     }
 
+    @Nullable
+    private String currentCommentVideoId() {
+        if (service == null) return null;
+        ExtractedVideo video = service.getCurrentVideo();
+        if (video == null) return null;
+        String id = YouTubeRepository.extractVideoId(video.videoId, video.item.url);
+        if (id == null || !id.matches("[A-Za-z0-9_-]{11}")) return null;
+        String pending = service.getPendingUrl();
+        if (pending != null && !id.equals(VideoItem.extractVideoId(pending))) return null;
+        return id;
+    }
+
+    private void closeVideoComments() {
+        if (commentsDialog != null) commentsDialog.dismiss();
+    }
+
+    private boolean canDockPlayer() {
+        return !fullscreen && !isInPictureInPictureMode()
+                && isWideLayout(getResources().getConfiguration());
+    }
+
+    private void sizePlayerDock() {
+        Configuration config = getResources().getConfiguration();
+        int widthDp = Math.max(300, Math.min(390, Math.round(config.screenWidthDp * 0.31f)));
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams)
+                playerCommentsDock.getLayoutParams();
+        params.width = dockDp(widthDp);
+        params.height = computeNonFullscreenPlayerHeightPx();
+        params.setMarginStart(dockDp(12));
+        params.setMarginEnd(dockDp(12));
+        playerCommentsDock.setLayoutParams(params);
+    }
+
+    private int dockDp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void closeQueueDock() {
+        if (queueDockView == null) return;
+        playerCommentsDock.removeView(queueDockView);
+        queueDockView = null;
+        playerCommentsDock.setVisibility(View.GONE);
+    }
+
+    private void showQueueDock() {
+        if (!canDockPlayer() || service == null || service.getCurrentVideo() == null
+                || service.isAudioOnly() || queueDockView != null) return;
+        closeVideoComments();
+        sizePlayerDock();
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dockDp(16), dockDp(10), dockDp(16), dockDp(10));
+        panel.setBackgroundResource(R.drawable.tp_comments_dock_surface);
+        ViewCompat.setAccessibilityPaneTitle(panel, getString(R.string.tp_play_queue));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView heading = new TextView(this);
+        heading.setText(R.string.tp_play_queue);
+        heading.setTextSize(18);
+        heading.setTypeface(heading.getTypeface(), android.graphics.Typeface.BOLD);
+        heading.setTextColor(ContextCompat.getColor(this, R.color.tp_text_primary));
+        header.addView(heading, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        MaterialButton close = new MaterialButton(this, null,
+                android.R.attr.borderlessButtonStyle);
+        close.setText(R.string.tp_comments_close);
+        close.setAllCaps(false);
+        close.setMinHeight(dockDp(48));
+        close.setOnClickListener(v -> {
+            closeQueueDock();
+            btnPlayerQueue.requestFocus();
+        });
+        header.addView(close);
+        panel.addView(header);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setNestedScrollingEnabled(false);
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        List<VideoItem> queue = new ArrayList<>(service.getQueue());
+        int previewCount = Math.min(20, queue.size());
+        if (previewCount == 0) {
+            TextView empty = new TextView(this);
+            empty.setText(R.string.tp_browse_queue_phone);
+            empty.setTextColor(ContextCompat.getColor(this, R.color.tp_text_secondary));
+            empty.setPadding(0, dockDp(12), 0, 0);
+            rows.addView(empty);
+        }
+        for (int position = 0; position < previewCount; position++) {
+            TextView row = new TextView(this);
+            row.setText((position + 1) + ". " + queue.get(position).title);
+            row.setTextColor(ContextCompat.getColor(this, R.color.tp_text_primary));
+            row.setMaxLines(2);
+            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.setPadding(0, dockDp(9), 0, dockDp(9));
+            rows.addView(row);
+        }
+        scroll.addView(rows);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        MaterialButton browse = new MaterialButton(this, null,
+                android.R.attr.borderlessButtonStyle);
+        browse.setText(queue.isEmpty() ? R.string.tp_queue_browse_action : R.string.tp_queue_open_action);
+        browse.setAllCaps(false);
+        browse.setMinHeight(dockDp(48));
+        browse.setOnClickListener(v -> {
+            closeQueueDock();
+            openGuestHomeTab(queue.isEmpty() ? TAB_HOME : TAB_QUEUE);
+            if (mainAppBar != null) mainAppBar.setExpanded(false, true);
+        });
+        panel.addView(browse, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        queueDockView = panel;
+        playerCommentsDock.addView(panel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        playerCommentsDock.setVisibility(View.VISIBLE);
+    }
+
+    private void showVideoComments() {
+        String id = currentCommentVideoId();
+        if (id == null || isFinishing() || isDestroyed() || isInPictureInPictureMode()) return;
+        if (commentsDialog != null) return;
+        boolean docked = canDockPlayer();
+        if (docked) {
+            closeQueueDock();
+            sizePlayerDock();
+        }
+        commentsDialog = new VideoCommentsDialog(this, id, this::currentCommentVideoId,
+                docked ? playerCommentsDock : null, closed -> {
+            if (commentsDialog == closed) commentsDialog = null;
+        });
+        commentsDialog.show();
+    }
+
     private void showPlayingTitleMenu(@NonNull View anchor) {
         if (service == null) return;
         ExtractedVideo video = service.getCurrentVideo();
@@ -5265,6 +5569,12 @@ public final class MainActivity extends AppCompatActivity implements PlaybackSer
                     return true;
                 });
             }
+        }
+        if (currentCommentVideoId() != null) {
+            menu.getMenu().add(R.string.tp_comments).setOnMenuItemClickListener(item -> {
+                showVideoComments();
+                return true;
+            });
         }
         menu.getMenu().add(R.string.tp_refresh_video).setOnMenuItemClickListener(item -> {
             reloadCurrentVideo();

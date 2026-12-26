@@ -561,13 +561,18 @@ public final class YouTubeAccountApi {
     @NonNull
     private static String fetchAccountProfileCookieSync(@NonNull OAuthStore store)
             throws IOException, JSONException {
+        String cookieHeader = store.getCookieHeader();
+        String sapisid = store.getSapisid();
+        if (cookieHeader == null || cookieHeader.isEmpty() || sapisid == null || sapisid.isEmpty()) {
+            throw new IOException("Sign-in session is no longer available");
+        }
         JSONObject root = postWebInnerTube(store, INNERTUBE_ACCOUNT_MENU, new JSONObject());
         String name = findActiveAccountName(root);
         if (name == null || name.isEmpty()) {
             name = "YouTube Account";
         }
         String email = findActiveAccountEmail(root);
-        store.saveAccountProfile(name, email, "LL");
+        store.saveAccountProfileForSession(cookieHeader, sapisid, name, email, "LL");
         return name;
     }
 

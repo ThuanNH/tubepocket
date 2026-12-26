@@ -111,7 +111,7 @@
     <string name="tp_refresh_feeds">Làm mới nguồn cấp</string>
     <string name="tp_allow_background">Cho phép chạy nền</string>
     <string name="tp_youtube_sign_in">Đăng nhập YouTube</string>
-    <string name="tp_youtube_sign_in_explanation">Đăng nhập để tải video đề xuất, Xem sau, danh sách phát và video yêu cầu xác minh tuổi. Phiên đăng nhập chỉ lưu trên thiết bị này.</string>
+    <string name="tp_youtube_sign_in_explanation">Đăng nhập để tải video đề xuất, Xem sau, danh sách phát và video yêu cầu xác minh tuổi. Thông tin phiên đăng nhập được lưu trên thiết bị này. Khi bật Car Host, thiết bị trong mạng cục bộ có thể xem một số dữ liệu tài khoản và gửi lệnh điều khiển phát.</string>
     <string name="tp_youtube_browser_sign_in">Đăng nhập YouTube bằng trình duyệt</string>
     <string name="tp_import_cookies">Nhập cookies.txt</string>
     <string name="tp_cookie_sign_in">Đăng nhập bằng cookie</string>
@@ -230,6 +230,7 @@
     <string name="tp_remote">Điều khiển</string>
     <string name="tp_qr_ready">Mã QR: Sẵn sàng</string>
     <string name="tp_car_host_active">Thiết bị nhận trên xe</string>
+    <string name="tp_car_host_status">Thiết bị nhận trên xe đang bật • %1$s</string>
     <string name="tp_car_client_active">Điều khiển màn hình xe</string>
     <string name="tp_download_video_format">Video %1$s</string>
     <string name="tp_guest_home_title">Bắt đầu xem</string>

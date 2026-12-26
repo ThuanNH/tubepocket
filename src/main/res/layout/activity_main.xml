@@ -752,9 +752,17 @@
         android:visibility="gone"
         app:layout_scrollFlags="scroll">
 
+        <LinearLayout
+            android:id="@+id/player_stage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
         <FrameLayout
             android:id="@+id/player_frame"
-            android:layout_width="match_parent"
+            android:layout_weight="1"
+            android:layout_width="0dp"
             android:layout_height="220dp"
             android:background="#000000">
 
@@ -940,6 +948,13 @@
                 android:visibility="gone" />
         </FrameLayout>
 
+            <FrameLayout
+                android:id="@+id/player_comments_dock"
+                android:layout_width="0dp"
+                android:layout_height="220dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
         <LinearLayout
             android:id="@+id/player_meta_container"
             android:layout_width="match_parent"
@@ -978,6 +993,24 @@
                     android:maxLines="1"
                     android:textColor="@color/tp_text_secondary"
                     android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_player_queue"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="@string/tp_queue"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_comments"
+                    style="@style/Widget.MaterialComponents.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:text="@string/tp_comments"
+                    android:textAllCaps="false"
+                    android:visibility="gone" />
 
                 <TextView
                     android:id="@+id/age_badge"
@@ -1419,6 +1452,13 @@
             android:clipToPadding="false"
             android:paddingVertical="4dp" />
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical">
+
         <TextView
             android:id="@+id/empty_state"
             android:layout_width="match_parent"
@@ -1429,6 +1469,17 @@
             android:text="@string/tp_empty_phone"
             android:textColor="@color/tp_text_secondary"
             android:textSize="16sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_queue_browse"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/tp_queue_browse_action"
+                android:textAllCaps="false"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <ProgressBar
             android:id="@+id/list_loading"

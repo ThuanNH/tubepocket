@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tp_comments">Bình luận</string>
+    <string name="tp_comments_close">Đóng</string>
+    <string name="tp_comments_loading">Đang tải bình luận…</string>
+    <string name="tp_comments_loading_more">Đang tải thêm bình luận…</string>
+    <string name="tp_comments_disabled">Video này đã tắt bình luận.</string>
+    <string name="tp_comments_live_chat">Video này có trò chuyện trực tiếp. Không thể xem trò chuyện tại đây.</string>
+    <string name="tp_comments_empty">Chưa có bình luận nào.</string>
+    <string name="tp_comments_empty_page">Trang này không có bình luận.</string>
+    <string name="tp_comments_error">Không tải được bình luận.</string>
+    <string name="tp_comments_more_error">Không tải được thêm bình luận.</string>
+    <string name="tp_comments_retry">Thử lại</string>
+    <string name="tp_comments_load_more">Tải thêm bình luận</string>
+    <string name="tp_comments_unknown_author">Người bình luận không xác định</string>
+</resources>

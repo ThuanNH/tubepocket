@@ -69,6 +69,21 @@ public final class OAuthStore {
         editor.apply();
     }
 
+    public synchronized boolean saveAccountProfileForSession(
+            @NonNull String cookieHeader,
+            @NonNull String sapisid,
+            @Nullable String accountName,
+            @Nullable String accountEmail,
+            @Nullable String likesPlaylistId) {
+        if (!isSignedIn()
+                || !cookieHeader.equals(getCookieHeader())
+                || !sapisid.equals(getSapisid())) {
+            return false;
+        }
+        saveAccountProfile(accountName, accountEmail, likesPlaylistId);
+        return true;
+    }
+
     public synchronized void clearTokens() {
         prefs.edit()
                 .remove(LEGACY_AUTH_MODE)
